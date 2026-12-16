@@ -1,6 +1,6 @@
 # n8n SMB Workflows (Sanitized Examples)
 
-Practical **n8n** workflow templates for small and mid-sized businesses (10-100 people) - covering e-commerce, wholesale, accounting checks, and field service operations.
+Practical **n8n** workflow templates for small and mid-sized businesses (10-100 people) - covering e-commerce, wholesale, accounting checks, field service operations, sales and CRM.
 
 Every workflow in this repository is built around the same principles used at [**Elivance**](https://elivance.eu):
 - **Human-in-the-loop** - AI and automation prepare drafts and handle routine steps; a person approves exceptions and high-impact actions.
@@ -19,6 +19,9 @@ Every workflow in this repository is built around the same principles used at [*
 | [Completed Field Job to Invoice Draft](./06-field-service-job-to-invoice/) | Field Service & Trades | 55 |
 | [Field Service Route Planning and Timesheet](./07-field-service-routes-and-timesheet/) | Field Service & Trades | 57 |
 | [Order Email to QuickBooks Draft (with Approval)](./08-email-order-to-quickbooks-draft/) | E-commerce & Wholesale | 29 |
+| [Website Lead to CRM, Without Duplicates](./09-website-lead-to-crm/) | Sales & CRM | 11 |
+| [Weekly Owner Digest: CRM to Telegram and Email](./10-weekly-owner-digest/) | Sales & CRM | 11 |
+| [Personal PDF Report by Email](./11-personal-pdf-report-by-email/) | Marketing & Lead Generation | 13 |
 
 ## How to use
 

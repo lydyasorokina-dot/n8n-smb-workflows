@@ -1,0 +1,382 @@
+{
+  "name": "Weekly owner digest from CRM to Telegram and email",
+  "nodes": [
+    {
+      "id": "a51983cc-425f-509c-b378-9fe3b65b2afc",
+      "name": "Monday 9:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "379836d4-7690-5c0a-bfc2-a57fbc18875a",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        250,
+        300
+      ],
+      "parameters": {
+        "includeOtherFields": true,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "crmBaseUrl",
+              "name": "crmBaseUrl",
+              "type": "string",
+              "value": "https://api.hubapi.com"
+            },
+            {
+              "id": "companyName",
+              "name": "companyName",
+              "type": "string",
+              "value": "Example Ltd"
+            },
+            {
+              "id": "telegramChatId",
+              "name": "telegramChatId",
+              "type": "string",
+              "value": "REPLACE_ME"
+            },
+            {
+              "id": "fromEmail",
+              "name": "fromEmail",
+              "type": "string",
+              "value": "reports@example.com"
+            },
+            {
+              "id": "ownerEmail",
+              "name": "ownerEmail",
+              "type": "string",
+              "value": "owner@example.com"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a8949426-19bb-5829-8b76-474b80cf7c63",
+      "name": "Last 7 days",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const now = Date.now();\nconst since = String(now - 7 * 24 * 3600 * 1000);\nconst q = filters => ({ filterGroups: [{ filters }], limit: 1 });\nreturn { json: {\n  newContacts: q([{ propertyName: 'createdate', operator: 'GTE', value: since }]),\n  newDeals: q([{ propertyName: 'createdate', operator: 'GTE', value: since }]),\n  wonDeals: q([{ propertyName: 'hs_is_closed_won', operator: 'EQ', value: 'true' }, { propertyName: 'closedate', operator: 'GTE', value: since }]),\n  overdueTasks: q([{ propertyName: 'hs_task_status', operator: 'NEQ', value: 'COMPLETED' }, { propertyName: 'hs_timestamp', operator: 'LT', value: String(now) }])\n}};"
+      }
+    },
+    {
+      "id": "c96b6c57-963a-5b71-9dd5-d7ea7b0e2c99",
+      "name": "Count new leads",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        750,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Settings').first().json.crmBaseUrl }}/crm/v3/objects/contacts/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Last 7 days').first().json.newContacts) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "Your httpHeaderAuth"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "a6188177-6fe5-54d1-b4d4-8c542bd97798",
+      "name": "Count new deals",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1000,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Settings').first().json.crmBaseUrl }}/crm/v3/objects/deals/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Last 7 days').first().json.newDeals) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "Your httpHeaderAuth"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "0682cd0f-5183-502d-b771-fa432927bd31",
+      "name": "Count won deals",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1250,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Settings').first().json.crmBaseUrl }}/crm/v3/objects/deals/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Last 7 days').first().json.wonDeals) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "Your httpHeaderAuth"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "359a4d85-6647-531f-abaa-5bc2065d8ea3",
+      "name": "Count overdue tasks",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1500,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Settings').first().json.crmBaseUrl }}/crm/v3/objects/tasks/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Last 7 days').first().json.overdueTasks) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "Your httpHeaderAuth"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "d51c3edc-7a0c-50df-ae4f-63c19541d330",
+      "name": "Write the digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1750,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const n = name => Number($(name).first().json.total ?? 0);\nconst s = $('Settings').first().json;\nconst rows = [\n  ['New leads', n('Count new leads')],\n  ['New deals', n('Count new deals')],\n  ['Deals won', n('Count won deals')],\n  ['Tasks past due', n('Count overdue tasks')]\n];\nconst overdue = rows[3][1];\nconst closing = overdue ? overdue + ' task(s) are past their date. Worth asking the team today.' : 'Nothing is past due.';\nconst title = s.companyName + ': the week in numbers';\nreturn { json: {\n  subject: title,\n  text: [title, '', ...rows.map(([k, v]) => k + ': ' + v), '', closing].join('\\n'),\n  html: '<h2>' + title + '</h2><table cellpadding=\"6\">' +\n    rows.map(([k, v]) => '<tr><td>' + k + '</td><td align=\"right\"><b>' + v + '</b></td></tr>').join('') +\n    '</table><p>' + closing + '</p>'\n}};"
+      }
+    },
+    {
+      "id": "3f106dea-c15a-57d1-ba2e-d863ba487b4c",
+      "name": "Send to Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2000,
+        180
+      ],
+      "parameters": {
+        "chatId": "={{ $('Settings').first().json.telegramChatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_ME",
+          "name": "Your telegramApi"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b02f837e-a387-51f6-bcbf-49d7dfc1ac7b",
+      "name": "Send by email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2000,
+        420
+      ],
+      "parameters": {
+        "fromEmail": "={{ $('Settings').first().json.fromEmail }}",
+        "toEmail": "={{ $('Settings').first().json.ownerEmail }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_ME",
+          "name": "Your smtp"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b5cf25b7-1ede-5eac-a9e4-02a8e7aaec64",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -40
+      ],
+      "parameters": {
+        "content": "## Weekly owner digest\nEvery Monday at 9:00: new leads, new deals, deals won, tasks past due.\n\nReads **counts only** - no names, phones or emails leave the CRM. Set your values in **Settings**, add the HubSpot, Telegram and SMTP credentials.",
+        "width": 700,
+        "height": 230
+      }
+    }
+  ],
+  "connections": {
+    "Monday 9:00": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Last 7 days",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Last 7 days": {
+      "main": [
+        [
+          {
+            "node": "Count new leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Count new leads": {
+      "main": [
+        [
+          {
+            "node": "Count new deals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Count new deals": {
+      "main": [
+        [
+          {
+            "node": "Count won deals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Count won deals": {
+      "main": [
+        [
+          {
+            "node": "Count overdue tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Count overdue tasks": {
+      "main": [
+        [
+          {
+            "node": "Write the digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the digest": {
+      "main": [
+        [
+          {
+            "node": "Send to Telegram",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send by email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

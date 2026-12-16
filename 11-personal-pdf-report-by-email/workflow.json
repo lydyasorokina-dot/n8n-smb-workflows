@@ -1,0 +1,475 @@
+{
+  "name": "Personal PDF report by email",
+  "nodes": [
+    {
+      "id": "677c8776-f7fc-5dad-bafd-56e2358e1613",
+      "name": "Every minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "379836d4-7690-5c0a-bfc2-a57fbc18875a",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        250,
+        300
+      ],
+      "parameters": {
+        "includeOtherFields": true,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "pdfBaseUrl",
+              "name": "pdfBaseUrl",
+              "type": "string",
+              "value": "https://files.example.com/reports"
+            },
+            {
+              "id": "fromEmail",
+              "name": "fromEmail",
+              "type": "string",
+              "value": "hello@example.com"
+            },
+            {
+              "id": "signature",
+              "name": "signature",
+              "type": "string",
+              "value": "The Example team"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "671714d9-381b-5b18-95d8-697d8a03a9df",
+      "name": "New requests",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        500,
+        300
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select id, email, name, result_key\nfrom report_requests\nwhere created_at > now() - interval '3 days'\n  and (status = 'new'\n       or (status = 'error' and attempts < 3 and updated_at < now() - interval '5 minutes'))\norder by created_at\nlimit 10",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_ME",
+          "name": "Your postgres"
+        }
+      },
+      "alwaysOutputData": false
+    },
+    {
+      "id": "9b62851a-1294-54d0-b399-8a90c87b268d",
+      "name": "One at a time",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        750,
+        300
+      ],
+      "parameters": {
+        "options": {}
+      }
+    },
+    {
+      "id": "bca3da1e-c44f-597c-bf4d-c0b2e1f545cc",
+      "name": "Sent to this address today?",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1000,
+        400
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select count(*)::int as n\nfrom report_requests\nwhere lower(email) = lower($1) and status = 'sent' and updated_at > now() - interval '1 day'",
+        "options": {
+          "queryReplacement": "={{ [ $('One at a time').item.json.email ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_ME",
+          "name": "Your postgres"
+        }
+      },
+      "alwaysOutputData": false
+    },
+    {
+      "id": "1fb6c1ab-18fe-58fe-bd32-3f80c513da81",
+      "name": "Already sent?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1250,
+        400
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.n }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a708deec-08a5-5ab9-b97a-3a483c65b9cb",
+      "name": "Mark as repeat",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1500,
+        160
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update report_requests set status = 'repeat', attempts = attempts + 1, updated_at = now() where id = $1",
+        "options": {
+          "queryReplacement": "={{ [ $('One at a time').item.json.id ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_ME",
+          "name": "Your postgres"
+        }
+      },
+      "alwaysOutputData": false
+    },
+    {
+      "id": "c0ec7c8d-778c-5122-8b74-cba972d9b480",
+      "name": "Write the email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1380,
+        640
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// One prepared PDF per result of your quiz, audit or form. Edit keys, titles and files.\nconst REPORTS = {\n  sales:      { title: 'Where your sales process loses time', file: 'sales.pdf' },\n  operations: { title: 'Where your operations lose time',     file: 'operations.pdf' },\n  finance:    { title: 'Where your back office loses time',   file: 'finance.pdf' }\n};\nconst s = $('Settings').first().json;\nconst r = $('One at a time').item.json;\nconst report = REPORTS[r.result_key];\nif (!report || !Object.hasOwn(REPORTS, r.result_key)) throw new Error('Unknown result_key: ' + r.result_key);\n\nconst name = String(r.name ?? '').replace(/[\\r\\n<>&\"]/g, '').trim().slice(0, 80);\nreturn { json: {\n  to: r.email,\n  subject: report.title,\n  pdfUrl: s.pdfBaseUrl + '/' + report.file,\n  html: '<p>Hi' + (name ? ' ' + name : '') + ',</p>' +\n        '<p>Thanks for taking the test. Your report is attached: <b>' + report.title + '</b>.</p>' +\n        '<p>If anything in it is unclear, just reply to this email.</p><p>' + s.signature + '</p>'\n}};"
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "390491c5-9c1c-5e73-8e36-bb308e44125a",
+      "name": "Get the PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1500,
+        400
+      ],
+      "parameters": {
+        "url": "={{ $json.pdfUrl }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "report"
+            }
+          }
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "9e0ba165-2e5c-5193-a30c-4ae77d69dae3",
+      "name": "Send it",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1750,
+        400
+      ],
+      "parameters": {
+        "fromEmail": "={{ $('Settings').first().json.fromEmail }}",
+        "toEmail": "={{ $('Write the email').item.json.to }}",
+        "subject": "={{ $('Write the email').item.json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $('Write the email').item.json.html }}",
+        "options": {
+          "attachments": "report",
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_ME",
+          "name": "Your smtp"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "dcaad95f-8c5d-503b-8632-6d331edc6a7b",
+      "name": "Mark as sent",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2000,
+        320
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update report_requests set status = 'sent', attempts = attempts + 1, updated_at = now() where id = $1",
+        "options": {
+          "queryReplacement": "={{ [ $('One at a time').item.json.id ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_ME",
+          "name": "Your postgres"
+        }
+      },
+      "alwaysOutputData": false
+    },
+    {
+      "id": "19d9236d-f962-5cf5-9a67-036dfb7f4a75",
+      "name": "Mark as error",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2000,
+        640
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update report_requests set status = 'error', attempts = attempts + 1, updated_at = now() where id = $1",
+        "options": {
+          "queryReplacement": "={{ [ $('One at a time').item.json.id ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_ME",
+          "name": "Your postgres"
+        }
+      },
+      "alwaysOutputData": false
+    },
+    {
+      "id": "b5cf25b7-1ede-5eac-a9e4-02a8e7aaec64",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -100
+      ],
+      "parameters": {
+        "content": "## Personal PDF report by email\nSomeone finishes your quiz or audit form -> a row appears in `report_requests` -> within a minute they get the PDF that matches their result.\n\nOne email per address per day. A failed send is retried up to 3 times. Table definition is in the README.",
+        "width": 760,
+        "height": 220
+      }
+    }
+  ],
+  "connections": {
+    "Every minute": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "New requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New requests": {
+      "main": [
+        [
+          {
+            "node": "One at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One at a time": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Sent to this address today?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sent to this address today?": {
+      "main": [
+        [
+          {
+            "node": "Already sent?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already sent?": {
+      "main": [
+        [
+          {
+            "node": "Mark as repeat",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Write the email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the email": {
+      "main": [
+        [
+          {
+            "node": "Get the PDF",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark as error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get the PDF": {
+      "main": [
+        [
+          {
+            "node": "Send it",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark as error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send it": {
+      "main": [
+        [
+          {
+            "node": "Mark as sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark as error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark as repeat": {
+      "main": [
+        [
+          {
+            "node": "One at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark as sent": {
+      "main": [
+        [
+          {
+            "node": "One at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark as error": {
+      "main": [
+        [
+          {
+            "node": "One at a time",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

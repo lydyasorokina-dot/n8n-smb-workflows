@@ -1,0 +1,361 @@
+{
+  "name": "Website lead to CRM without duplicates",
+  "nodes": [
+    {
+      "id": "2221efcd-f89c-59bb-a3a6-3e36eff6a094",
+      "name": "New website form",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "website-lead",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "Your httpHeaderAuth"
+        }
+      },
+      "webhookId": "PLACEHOLDER_WEBHOOK_ID_1"
+    },
+    {
+      "id": "379836d4-7690-5c0a-bfc2-a57fbc18875a",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        260,
+        300
+      ],
+      "parameters": {
+        "includeOtherFields": true,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "crmBaseUrl",
+              "name": "crmBaseUrl",
+              "type": "string",
+              "value": "https://api.hubapi.com"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "e4549be3-13f5-5ac0-8581-29e0365b3205",
+      "name": "Normalize the lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const b = $json.body ?? $json;\nconst clean = v => String(v ?? '').trim();\nconst email = clean(b.email).toLowerCase();\nlet phone = clean(b.phone).replace(/[^\\d+]/g, '');\nif (phone.startsWith('00')) phone = '+' + phone.slice(2);\nif (!/^\\+\\d{8,15}$/.test(phone)) phone = '';   // only full international numbers can be a match key\n\nconst SHARED = /^(info|office|sales|contact|hello|admin|support|team|mail)@/;\nconst validEmail = /^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(email);\nconst emailKey = validEmail && !SHARED.test(email) ? email : '';\n\nconst filterGroups = [];\nif (phone) filterGroups.push({ filters: [{ propertyName: 'phone', operator: 'EQ', value: phone }] });\nif (emailKey) filterGroups.push({ filters: [{ propertyName: 'email', operator: 'EQ', value: emailKey }] });\nif (!filterGroups.length) filterGroups.push({ filters: [{ propertyName: 'email', operator: 'EQ', value: 'no-match-key@example.invalid' }] });\n\nreturn { json: {\n  lead: { firstname: clean(b.name), email: validEmail ? email : '', phone, company: clean(b.company) },\n  message: clean(b.message),\n  rawPhone: clean(b.phone),\n  keys: { phone, email: emailKey },\n  search: { filterGroups, properties: ['firstname', 'email', 'phone', 'company'], limit: 10 }\n}};"
+      }
+    },
+    {
+      "id": "b787ab15-ba4e-5c64-8d80-8ff593b46c52",
+      "name": "Search CRM by phone or email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        780,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Settings').first().json.crmBaseUrl }}/crm/v3/objects/contacts/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.search) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "Your httpHeaderAuth"
+        }
+      }
+    },
+    {
+      "id": "5300e498-506a-54f8-b99a-0817c8e1c81f",
+      "name": "Same person?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const lead = $('Normalize the lead').item.json.lead;\nconst keys = $('Normalize the lead').item.json.keys;\nconst found = $json.results ?? [];\n\nlet action = 'create', contactId = '', properties = {}, reason = 'No existing contact with this phone or personal email.';\n\nif (found.length === 1) {\n  const p = found[0].properties ?? {};\n  const phoneClash = keys.phone && p.phone && p.phone !== keys.phone;\n  const emailClash = keys.email && p.email && p.email.toLowerCase() !== keys.email;\n  if (phoneClash || emailClash) {\n    action = 'review';\n    reason = 'One key matches contact ' + found[0].id + ' but the other differs. A person should decide whether this is the same customer.';\n  } else {\n    action = 'update';\n    contactId = found[0].id;\n    reason = 'Exact match with an existing contact. Only empty fields were filled in.';\n  }\n} else if (found.length > 1) {\n  action = 'review';\n  reason = 'The phone and email point to different contacts (' + found.map(c => c.id).join(', ') + '). Nothing was merged.';\n}\n\nif (action === 'update') {\n  const p = found[0].properties ?? {};\n  for (const [k, v] of Object.entries(lead)) if (v && !p[k]) properties[k] = v;\n} else {\n  for (const [k, v] of Object.entries(lead)) if (v) properties[k] = v;\n  // a disputed lead is stored without its match keys, so it cannot collide with the existing records\n  if (action === 'review') { delete properties.email; delete properties.phone; }\n}\n\nreturn { json: { action, contactId, properties, reason } };"
+      }
+    },
+    {
+      "id": "a86ffc24-07c6-5178-9850-6884544c6165",
+      "name": "Update or create?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1300,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "update",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "056a1bc4-9e79-5c8e-8d4e-272bc7e4995e",
+      "name": "Fill in the existing contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1560,
+        180
+      ],
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $('Settings').first().json.crmBaseUrl }}/crm/v3/objects/contacts/{{ $json.contactId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ properties: $json.properties }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "Your httpHeaderAuth"
+        }
+      }
+    },
+    {
+      "id": "3948d7f0-db84-56d5-9de2-695f202f6561",
+      "name": "Create a new contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1560,
+        420
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Settings').first().json.crmBaseUrl }}/crm/v3/objects/contacts",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ properties: $json.properties }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "Your httpHeaderAuth"
+        }
+      }
+    },
+    {
+      "id": "0a4f3ba9-c408-5380-b99f-d100d4c1b281",
+      "name": "Write the task",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1820,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const src = $('Normalize the lead').item.json;\nconst d = $('Same person?').item.json;\nconst id = $json.id;\nconst prefix = d.action === 'review' ? 'Check possible duplicate: ' : 'Reply to website lead: ';\nconst lines = [d.reason, '',\n  'Name: ' + (src.lead.firstname || '-'),\n  'Email: ' + (src.lead.email || '-'),\n  'Phone: ' + (src.lead.phone || src.rawPhone || '-'),\n  'Company: ' + (src.lead.company || '-'),\n  'Message: ' + (src.message || '-')];\nconst esc = t => t.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));\nreturn { json: { task: {\n  properties: {\n    hs_timestamp: new Date(Date.now() + 2 * 3600 * 1000).toISOString(),\n    hs_task_subject: prefix + (src.lead.firstname || src.lead.email || 'no name'),\n    hs_task_body: lines.map(esc).join('<br>'),\n    hs_task_status: 'NOT_STARTED',\n    hs_task_priority: d.action === 'review' ? 'HIGH' : 'MEDIUM'\n  },\n  associations: [{ to: { id }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 204 }] }]\n}}};"
+      }
+    },
+    {
+      "id": "2e901b1d-a6f3-501b-af98-208e12f9a601",
+      "name": "Assign it to a person",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2080,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Settings').first().json.crmBaseUrl }}/crm/v3/objects/tasks",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.task) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_ME",
+          "name": "Your httpHeaderAuth"
+        }
+      }
+    },
+    {
+      "id": "b5cf25b7-1ede-5eac-a9e4-02a8e7aaec64",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -40
+      ],
+      "parameters": {
+        "content": "## Website lead to CRM, without duplicates\n1. Put your form tool on the webhook (header auth).\n2. Add a HubSpot private app token as a Header Auth credential: `Authorization: Bearer ...`\n3. Merges happen only on an exact phone or personal email match. Shared inboxes (info@, office@) are never a key. Anything doubtful becomes a high-priority task for a person.",
+        "width": 760,
+        "height": 230
+      }
+    }
+  ],
+  "connections": {
+    "New website form": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Normalize the lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize the lead": {
+      "main": [
+        [
+          {
+            "node": "Search CRM by phone or email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search CRM by phone or email": {
+      "main": [
+        [
+          {
+            "node": "Same person?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Same person?": {
+      "main": [
+        [
+          {
+            "node": "Update or create?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update or create?": {
+      "main": [
+        [
+          {
+            "node": "Fill in the existing contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create a new contact",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fill in the existing contact": {
+      "main": [
+        [
+          {
+            "node": "Write the task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create a new contact": {
+      "main": [
+        [
+          {
+            "node": "Write the task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write the task": {
+      "main": [
+        [
+          {
+            "node": "Assign it to a person",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
