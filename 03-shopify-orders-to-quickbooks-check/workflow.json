@@ -1,0 +1,1067 @@
+{
+  "name": "Shopify orders and payouts -> QuickBooks, nightly check + Monday summary (demo, example data)",
+  "nodes": [
+    {
+      "id": "306f47eb-b0d7-589c-8233-8ee4edcc3f5e",
+      "name": "Every night 2:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 2 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "a4266650-b783-53d4-bec3-023143c9784e",
+      "name": "Yesterday (store time)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// The day to book = yesterday in the store's time zone. $vars.RECON_DAY re-runs a given day (YYYY-MM-DD).\nconst TZ = 'America/New_York';\nconst vars = (typeof $vars !== 'undefined' && $vars) || {};\nconst ymd = d => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);\nconst offset = day => new Intl.DateTimeFormat('en-US', { timeZone: TZ, timeZoneName: 'longOffset' })\n  .formatToParts(new Date(day + 'T12:00:00Z')).find(p => p.type === 'timeZoneName').value.replace('GMT', '') || '+00:00';\nconst addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);\nconst day = vars.RECON_DAY || ymd(new Date(Date.now() - 864e5));\nconst off = offset(day);\nreturn [{ json: { day, tz: TZ, from: `${day}T00:00:00${off}`, to: `${day}T23:59:59${off}`,\n  payoutFrom: addDays(day, 1), payoutTo: addDays(day, 5), booksFrom: addDays(day, -10) } }];"
+      }
+    },
+    {
+      "id": "6d807e8e-08dc-5d95-99a8-a904f51ded05",
+      "name": "Shopify: orders changed that day",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        200
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://{{ $vars.SHOP_DOMAIN || 'example-pro-supply.myshopify.com' }}/admin/api/2025-07/orders.json",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "shopifyAccessTokenApi",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "status",
+              "value": "any"
+            },
+            {
+              "name": "updated_at_min",
+              "value": "={{ $json.from }}"
+            },
+            {
+              "name": "updated_at_max",
+              "value": "={{ $json.to }}"
+            },
+            {
+              "name": "limit",
+              "value": "250"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "shopifyAccessTokenApi": {
+          "id": "YOUR_SHOPIFYACCESSTOKENAPI_CREDENTIAL_ID",
+          "name": "Shopify - Example Pro Supply"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "5db40ad6-37e3-515c-871d-c0b79a167902",
+      "name": "Shopify Payments: payouts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        200
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://{{ $vars.SHOP_DOMAIN || 'example-pro-supply.myshopify.com' }}/admin/api/2025-07/shopify_payments/payouts.json",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "shopifyAccessTokenApi",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "date_min",
+              "value": "={{ $('Yesterday (store time)').first().json.payoutFrom }}"
+            },
+            {
+              "name": "date_max",
+              "value": "={{ $('Yesterday (store time)').first().json.payoutTo }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "shopifyAccessTokenApi": {
+          "id": "YOUR_SHOPIFYACCESSTOKENAPI_CREDENTIAL_ID",
+          "name": "Shopify - Example Pro Supply"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "cc0c55d7-e510-575e-a073-8f64878e14c8",
+      "name": "Payout transactions",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        200
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://{{ $vars.SHOP_DOMAIN || 'example-pro-supply.myshopify.com' }}/admin/api/2025-07/shopify_payments/balance/transactions.json",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "shopifyAccessTokenApi",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "payout_id",
+              "value": "={{ (($json.payouts || []).sort((a, b) => String(a.date).localeCompare(String(b.date)))[0] || {}).id || 0 }}"
+            },
+            {
+              "name": "limit",
+              "value": "250"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "shopifyAccessTokenApi": {
+          "id": "YOUR_SHOPIFYACCESSTOKENAPI_CREDENTIAL_ID",
+          "name": "Shopify - Example Pro Supply"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "c93af04b-0b7c-52da-8b42-13a044e6d780",
+      "name": "Wholesale customer map",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1100,
+        200
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Store books (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Wholesale customers",
+          "cachedResultName": "Wholesale customers"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "123a2ec2-a064-55ca-9754-1ccfcd91831f",
+      "name": "What to look up",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// One QuickBooks query per document type; the next steps read them back by entity.\nconst since = $('Yesterday (store time)').first().json.booksFrom;\nconst types = [\"SalesReceipt\", \"Invoice\", \"RefundReceipt\", \"CreditMemo\", \"Deposit\", \"Item\"];\nreturn types.map(entity => ({ json: { entity, query: entity === 'Item'\n  ? 'select * from Item where Active = true maxresults 1000'\n  : `select * from ${entity} where TxnDate >= '${since}' maxresults 1000` } }));"
+      }
+    },
+    {
+      "id": "16cbc8ad-d8b2-56bf-82b7-ef18f9ce9601",
+      "name": "QuickBooks: what is booked",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        200
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://quickbooks.api.intuit.com/v3/company/{{ $vars.QB_REALM_ID || 'EXAMPLE_REALM_ID' }}/query?minorversion=75",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "quickBooksOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "={{ $json.query }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "id": "YOUR_QUICKBOOKSOAUTH2API_CREDENTIAL_ID",
+          "name": "QuickBooks Online"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "90444d40-704e-5188-b6d2-f497f4203557",
+      "name": "Plan QuickBooks entries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// What goes into QuickBooks for the day. Idempotent: a document is found by its DocNumber (SH-<order no>),\n// so a re-run updates instead of doubling. Nothing is ever deleted by the workflow.\nconst C = {  // example IDs, set per company\n  RETAIL_CUSTOMER: 'EXAMPLE_RETAIL_CUSTOMER_ID', CLEARING: 'EXAMPLE_SHOPIFY_CLEARING_ACCOUNT_ID',\n  BANK: 'EXAMPLE_BANK_ACCOUNT_ID', FEES: 'EXAMPLE_MERCHANT_FEES_ACCOUNT_ID', SHIPPING_ITEM: 'EXAMPLE_SHIPPING_ITEM_ID' };\nconst w = $('Yesterday (store time)').first().json;\nconst orders = $('Shopify: orders changed that day').first().json.orders || [];\nconst payout = (($('Shopify Payments: payouts').first().json.payouts) || [])\n  .sort((a, b) => String(a.date).localeCompare(String(b.date)))[0] || null;\nconst tx = payout ? ($('Payout transactions').first().json.transactions || []) : [];\nconst wholesale = Object.fromEntries($('Wholesale customer map').all().map(i => [String(i.json.shopify_customer_id), i.json]));\nconst books = {};\nfor (const i of $('QuickBooks: what is booked').all()) Object.assign(books, i.json.QueryResponse || {});\n\nconst r2 = n => Math.round(Number(n || 0) * 100) / 100;\nconst sum = (a, f) => r2(a.reduce((s, x) => s + Number(f(x) || 0), 0));\nconst t0 = Date.parse(w.from), t1 = Date.parse(w.to);\nconst inDay = t => { const x = Date.parse(t); return x >= t0 && x <= t1; };\nconst itemBySku = Object.fromEntries((books.Item || []).map(i => [i.Sku, i.Id]));\nconst byDoc = {};\nfor (const e of ['SalesReceipt', 'Invoice', 'RefundReceipt', 'CreditMemo'])\n  for (const d of books[e] || []) byDoc[d.DocNumber] = { entity: e, doc: d };\n\nconst out = [], skipped = [];\nconst put = (entity, docNumber, body, total, ref) => {\n  const ex = byDoc[docNumber];\n  if (ex && r2(ex.doc.TotalAmt) === r2(total)) return;               // already booked, same amount\n  if (ex) body = { ...body, Id: ex.doc.Id, SyncToken: ex.doc.SyncToken, sparse: false };   // order edited -> update\n  out.push({ json: { entity, action: ex ? 'update' : 'create', docNumber, ref, total: r2(total), body } });\n};\nconst line = (sku, title, qty, amount, taxable) => itemBySku[sku] ? {\n  DetailType: 'SalesItemLineDetail', Amount: r2(amount), Description: title,\n  SalesItemLineDetail: { ItemRef: { value: itemBySku[sku] }, Qty: qty, UnitPrice: r2(amount / qty), TaxCodeRef: { value: taxable ? 'TAX' : 'NON' } } } : null;\n\nfor (const o of orders) {\n  const no = o.name.replace('#', '');\n  const ws = wholesale[String(o.customer && o.customer.id)];\n  if (inDay(o.created_at)) {\n    const Line = o.line_items.map(li => line(li.sku, li.title, li.quantity, li.price * li.quantity, !ws));\n    if (Line.includes(null)) { skipped.push({ ref: o.name, reason: 'SKU not in QuickBooks items' }); continue; }\n    const ship = sum(o.shipping_lines || [], s => s.price);\n    if (ship) Line.push({ DetailType: 'SalesItemLineDetail', Amount: ship, Description: 'Shipping',\n      SalesItemLineDetail: { ItemRef: { value: C.SHIPPING_ITEM }, Qty: 1, UnitPrice: ship, TaxCodeRef: { value: 'NON' } } });\n    const body = { DocNumber: 'SH-' + no, TxnDate: o.created_at.slice(0, 10), Line, GlobalTaxCalculation: 'TaxExcluded',\n      TxnTaxDetail: { TotalTax: r2(o.total_tax) }, PrivateNote: `Shopify ${o.name} · order id ${o.id}` };\n    if (ws) put('Invoice', 'SH-' + no, { ...body, CustomerRef: { value: String(ws.qb_customer_id) },\n      SalesTermRef: { value: String(ws.qb_term_id) }, BillEmail: { Address: o.email } }, o.total_price, o.name);\n    else put('SalesReceipt', 'SH-' + no, { ...body, CustomerRef: { value: C.RETAIL_CUSTOMER },\n      DepositToAccountRef: { value: C.CLEARING } }, o.total_price, o.name);\n  }\n  (o.refunds || []).forEach((rf, k) => {\n    if (!inDay(rf.created_at)) return;\n    const Line = rf.refund_line_items.map(ri => line(ri.line_item.sku, ri.line_item.title, ri.quantity, ri.subtotal, !ws));\n    if (Line.includes(null)) { skipped.push({ ref: o.name + ' refund', reason: 'SKU not in QuickBooks items' }); return; }\n    const total = sum(rf.transactions, t => t.amount), doc = `SH-${no}-R${k + 1}`;\n    const body = { DocNumber: doc, TxnDate: rf.created_at.slice(0, 10), Line, GlobalTaxCalculation: 'TaxExcluded',\n      TxnTaxDetail: { TotalTax: sum(rf.refund_line_items, ri => ri.total_tax) },\n      CustomerRef: { value: ws ? String(ws.qb_customer_id) : C.RETAIL_CUSTOMER },\n      PrivateNote: `Shopify ${o.name} refund ${rf.id}` };\n    if (ws) put('CreditMemo', doc, body, total, o.name + ' refund');\n    else put('RefundReceipt', doc, { ...body, DepositToAccountRef: { value: C.CLEARING } }, total, o.name + ' refund');\n  });\n}\n\n// Payout -> one bank deposit: card sales minus refunds from the clearing account, fees as a separate expense line.\nif (payout && !(books.Deposit || []).some(d => String(d.PrivateNote || '').includes('payout ' + payout.id))) {\n  const charges = tx.filter(t => t.type === 'charge'), refunds = tx.filter(t => t.type === 'refund');\n  const other = tx.filter(t => t.type !== 'charge' && t.type !== 'refund');\n  const fees = sum(tx, t => t.fee);\n  const Line = [\n    { Amount: r2(sum(charges, t => t.amount) + sum(refunds, t => t.amount)), DetailType: 'DepositLineDetail',\n      Description: `Card sales (${charges.length}) minus refunds (${refunds.length})`, DepositLineDetail: { AccountRef: { value: C.CLEARING } } },\n    { Amount: -fees, DetailType: 'DepositLineDetail', Description: 'Shopify Payments fees',\n      DepositLineDetail: { AccountRef: { value: C.FEES } } },\n    ...other.map(t => ({ Amount: r2(t.amount), DetailType: 'DepositLineDetail', Description: `Shopify ${t.type} ${t.id}`,\n      DepositLineDetail: { AccountRef: { value: C.CLEARING } } }))];\n  out.push({ json: { entity: 'Deposit', action: 'create', docNumber: 'payout ' + payout.id, ref: 'payout ' + payout.id,\n    total: r2(payout.amount), body: { TxnDate: payout.date, DepositToAccountRef: { value: C.BANK }, Line,\n      PrivateNote: `Shopify payout ${payout.id} (${payout.status})` } } });\n}\nfor (const s of skipped) out.push({ json: { entity: null, skipped: true, ...s } });\nreturn out.length ? out : [{ json: { entity: null, nothing: true } }];"
+      }
+    },
+    {
+      "id": "3b562fdd-36c0-5561-86f2-7d20ecfc189f",
+      "name": "Entries to write",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        620
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "81309603-38ef-50b8-ad40-e77430feaf72",
+              "leftValue": "={{ $json.entity }}",
+              "operator": {
+                "type": "string",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c00197e2-5af1-5f10-b16c-63535545c4ab",
+      "name": "Create or update in QuickBooks",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        620
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://quickbooks.api.intuit.com/v3/company/{{ $vars.QB_REALM_ID || 'EXAMPLE_REALM_ID' }}/{{ $json.entity.toLowerCase() }}?minorversion=75",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "quickBooksOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {}
+      },
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "id": "YOUR_QUICKBOOKSOAUTH2API_CREDENTIAL_ID",
+          "name": "QuickBooks Online"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "fe37a866-0136-5e20-9dd2-82beff5dc1b3",
+      "name": "Look up again",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        820
+      ],
+      "parameters": {
+        "jsCode": "// One QuickBooks query per document type; the next steps read them back by entity.\nconst since = $('Yesterday (store time)').first().json.booksFrom;\nconst types = [\"SalesReceipt\", \"Invoice\", \"RefundReceipt\", \"CreditMemo\", \"Deposit\"];\nreturn types.map(entity => ({ json: { entity, query: entity === 'Item'\n  ? 'select * from Item where Active = true maxresults 1000'\n  : `select * from ${entity} where TxnDate >= '${since}' maxresults 1000` } }));"
+      }
+    },
+    {
+      "id": "89536a59-f247-50cd-bd13-154a098b1b0a",
+      "name": "QuickBooks: re-read books",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        820
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://quickbooks.api.intuit.com/v3/company/{{ $vars.QB_REALM_ID || 'EXAMPLE_REALM_ID' }}/query?minorversion=75",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "quickBooksOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "={{ $json.query }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "id": "YOUR_QUICKBOOKSOAUTH2API_CREDENTIAL_ID",
+          "name": "QuickBooks Online"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "60e2f4b1-9450-5406-9d9a-4b6323176006",
+      "name": "Reconcile the day",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        820
+      ],
+      "parameters": {
+        "jsCode": "// Reconciliation of the day, read back from QuickBooks after writing:\n// every order and refund in the books exactly once and with the same amount; payout = charges - refunds - fees.\nconst STORE = 'example-pro-supply';\nconst w = $('Yesterday (store time)').first().json;\nconst orders = $('Shopify: orders changed that day').first().json.orders || [];\nconst payout = (($('Shopify Payments: payouts').first().json.payouts) || [])\n  .sort((a, b) => String(a.date).localeCompare(String(b.date)))[0] || null;\nconst tx = payout ? ($('Payout transactions').first().json.transactions || []) : [];\nconst skipped = $('Plan QuickBooks entries').all().map(i => i.json).filter(x => x.skipped);\nconst books = {};\nfor (const i of $('QuickBooks: re-read books').all()) Object.assign(books, i.json.QueryResponse || {});\n\nconst r2 = n => Math.round(Number(n || 0) * 100) / 100;\nconst sum = (a, f) => r2(a.reduce((s, x) => s + Number(f(x) || 0), 0));\nconst usd = n => '$' + r2(n).toFixed(2);\nconst t0 = Date.parse(w.from), t1 = Date.parse(w.to);\nconst inDay = t => { const x = Date.parse(t); return x >= t0 && x <= t1; };\nconst shopLink = o => `https://admin.shopify.com/store/${STORE}/orders/${o.id}`;\nconst qbLink = x => `https://app.qbo.intuit.com/app/${x.entity.toLowerCase()}?txnId=${x.d.Id}`;\nconst docLabel = x => (x.d.DocNumber || x.entity + ' ' + x.d.Id) + (/^SH-/.test(x.d.DocNumber || '') ? '' : ' (by hand)');\n\nconst dayOrders = orders.filter(o => inDay(o.created_at));\nconst known = new Set(orders.map(o => o.name.replace('#', '')));\nconst docs = [];\nfor (const e of ['SalesReceipt', 'Invoice', 'RefundReceipt', 'CreditMemo']) for (const d of books[e] || []) docs.push({ entity: e, d });\n// SH-1038 / SH-1027-R1 from the workflow; anything else counts if its number or memo names a known order\nconst refs = x => {\n  const m = String(x.d.DocNumber || '').match(/^SH-(\\d+)(-R\\d+)?$/);\n  if (m) return [{ no: m[1], refund: Boolean(m[2]) }];\n  const nums = (String(x.d.DocNumber || '') + ' ' + String(x.d.PrivateNote || '')).match(/\\d{3,6}/g) || [];\n  return [...new Set(nums)].filter(n => known.has(n)).map(no => ({ no, refund: x.entity === 'RefundReceipt' || x.entity === 'CreditMemo' }));\n};\nconst issues = [];\nconst check = (label, shop, total, refund, o) => {\n  const no = o.name.replace('#', '');\n  const hits = docs.filter(x => refs(x).some(r => r.no === no && r.refund === refund));\n  const base = { ref: label, amount: r2(total), links: [[o.name + ' in Shopify', shopLink(o)], ...hits.map(x => [docLabel(x), qbLink(x)])] };\n  const why = skipped.find(s => s.ref === label);\n  if (!hits.length) issues.push({ ...base, kind: 'missing', title: `${label} is not in the books`, hint: why ? why.reason : 'not written - see the run log' });\n  else if (hits.length > 1) issues.push({ ...base, kind: 'double', title: `${label} is in the books ${hits.length} times`,\n    hint: 'Keep one, void the other in QuickBooks. The workflow never deletes.' });\n  else if (Math.abs(r2(hits[0].d.TotalAmt) - r2(total)) > 0.01) issues.push({ ...base, kind: 'amount',\n    title: `${label}: books ${usd(hits[0].d.TotalAmt)}, Shopify ${usd(total)}`, hint: 'Check tax and shipping on the document.' });\n};\nfor (const o of dayOrders) check('Order ' + o.name, o, o.total_price, false, o);\nlet refundCount = 0;\nfor (const o of orders) for (const rf of o.refunds || []) if (inDay(rf.created_at)) {\n  refundCount++; check(`Refund on ${o.name}`, o, sum(rf.transactions, t => t.amount), true, o);\n}\n\nlet pay = null;\nif (payout) {\n  const charges = tx.filter(t => t.type === 'charge'), refunds = tx.filter(t => t.type === 'refund');\n  const other = tx.filter(t => t.type !== 'charge' && t.type !== 'refund');\n  pay = { id: payout.id, date: payout.date, status: payout.status, amount: r2(payout.amount), charges: charges.length,\n    gross: sum(charges, t => t.amount), refunds: -sum(refunds, t => t.amount), fees: sum(tx, t => t.fee), other: sum(other, t => t.amount) };\n  pay.expected = r2(pay.gross - pay.refunds - pay.fees);\n  pay.diff = r2(pay.amount - pay.expected);\n  const link = [['payout ' + payout.id, `https://admin.shopify.com/store/${STORE}/payments/payouts/${payout.id}`]];\n  if (Math.abs(pay.diff) > 0.01) issues.push({ kind: 'payout', ref: 'payout ' + payout.id, amount: pay.diff, links: link,\n    title: `Payout ${usd(pay.amount)} vs orders - refunds - fees ${usd(pay.expected)}: off by ${usd(pay.diff)}`,\n    hint: other.length ? other.map(t => `${t.type} ${usd(t.amount)}`).join(', ') : 'no adjustment in Shopify explains it' });\n  const dep = (books.Deposit || []).filter(d => String(d.PrivateNote || '').includes('payout ' + payout.id));\n  pay.deposit = dep[0] ? r2(dep[0].TotalAmt) : null;\n  if (dep.length !== 1 || Math.abs(pay.deposit - pay.amount) > 0.01) issues.push({ kind: 'payout', ref: 'payout ' + payout.id,\n    amount: pay.amount, links: [...link, ...dep.map(d => ['deposit ' + d.Id, qbLink({ entity: 'Deposit', d })])],\n    title: dep.length ? `Payout ${payout.id} is booked ${dep.length} time(s), ${usd(pay.deposit)}` : `Payout ${payout.id} is not booked`,\n    hint: 'One deposit per payout, same amount.' });\n}\n\nconst mine = docs.filter(x => /^SH-\\d+$/.test(x.d.DocNumber || '') && x.d.TxnDate === w.day);\nconst ok = [\n  `${dayOrders.length} orders: ${mine.filter(x => x.entity === 'SalesReceipt').length} sales receipts, ${mine.filter(x => x.entity === 'Invoice').length} invoices (wholesale, net 30)`,\n  `${refundCount} refund${refundCount === 1 ? '' : 's'} booked`,\n  pay ? `Payout ${pay.id} ${usd(pay.amount)} = ${usd(pay.gross)} charges - ${usd(pay.refunds)} refunds - ${usd(pay.fees)} fees` : 'No payout for this day',\n  pay && pay.deposit != null ? `Deposit ${usd(pay.deposit)} in the bank account, fees ${usd(pay.fees)} as an expense line` : null].filter(Boolean);\n\nconst head = issues.length ? `:warning: *Books check ${w.day}: ${issues.length} ${issues.length === 1 ? 'thing' : 'things'} to look at*` : `:white_check_mark: *Books check ${w.day}: all clear*`;\nconst slackText = [head, ...issues.map(i => `• *${i.title}* (${usd(i.amount)})\\n   ${i.links.map(([t, u]) => `<${u}|${t}>`).join(' · ')}\\n   _${i.hint}_`),\n  ...ok.map(s => '✓ ' + s)].join('\\n');\nconst emailHtml = `<h3>Books check ${w.day}, Example Pro Supply</h3>` +\n  (issues.length ? '<ol>' + issues.map(i => `<li><b>${i.title}</b> (${usd(i.amount)})<br>${i.links.map(([t, u]) => `<a href=\"${u}\">${t}</a>`).join(' · ')}<br><i>${i.hint}</i></li>`).join('') + '</ol>' : '<p>All clear.</p>') +\n  '<ul>' + ok.map(s => `<li>${s}</li>`).join('') + '</ul>';\nreturn [{ json: { day: w.day, issues, ok, payout: pay, slackText, emailHtml,\n  emailSubject: `Books check ${w.day}: ${issues.length ? issues.length + ' to look at' : 'all clear'}`,\n  log: { date: w.day, orders: dayOrders.length, refunds: refundCount, payout_id: pay ? pay.id : '', payout_amount: pay ? pay.amount : '',\n    issues: issues.length, issue_list: issues.map(i => i.title).join('; ') } } }];"
+      }
+    },
+    {
+      "id": "92bc43a4-b932-5e33-a20b-9e7b1ad5cb97",
+      "name": "Post report to #accounting",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        700,
+        720
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#accounting",
+          "cachedResultName": "#accounting"
+        },
+        "text": "={{ $json.slackText }}",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - store team"
+        }
+      }
+    },
+    {
+      "id": "c2347415-c4d9-579a-9205-089ed0197152",
+      "name": "Log the check",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        700,
+        900
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Store books (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Reconciliation log",
+          "cachedResultName": "Reconciliation log"
+        },
+        "options": {},
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "date": "={{ $json.log.date }}",
+            "orders": "={{ $json.log.orders }}",
+            "refunds": "={{ $json.log.refunds }}",
+            "payout_id": "={{ $json.log.payout_id }}",
+            "payout_amount": "={{ $json.log.payout_amount }}",
+            "issues": "={{ $json.log.issues }}",
+            "issue_list": "={{ $json.log.issue_list }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "5bcc163d-2c1c-5697-a76c-1b0576af5825",
+      "name": "Anything to look at?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        920,
+        820
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c257608b-3fd3-5849-a0df-35a1dfd54ea5",
+              "leftValue": "={{ $json.issues.length }}",
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              },
+              "rightValue": 0
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7c2a742d-bdd0-5297-8520-0c3595961a47",
+      "name": "Email the bookkeeper",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1140,
+        760
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $vars.BOOKKEEPER_EMAIL || 'bookkeeper@example.com' }}",
+        "subject": "={{ $json.emailSubject }}",
+        "emailType": "html",
+        "message": "={{ $json.emailHtml }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_GMAILOAUTH2_CREDENTIAL_ID",
+          "name": "Gmail - reports@"
+        }
+      }
+    },
+    {
+      "id": "fbce20d3-9658-56b0-b6af-61e68dbb63d7",
+      "name": "Monday 7:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        1300
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * 1"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "6c046442-9ee2-5cae-a2d0-277e13efcb8c",
+      "name": "Last week (store time)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        1300
+      ],
+      "parameters": {
+        "jsCode": "// Last full week Monday-Sunday in store time. $vars.REPORT_MONDAY (YYYY-MM-DD) re-runs a given week.\nconst TZ = 'America/New_York';\nconst vars = (typeof $vars !== 'undefined' && $vars) || {};\nconst ymd = d => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);\nconst offset = day => new Intl.DateTimeFormat('en-US', { timeZone: TZ, timeZoneName: 'longOffset' })\n  .formatToParts(new Date(day + 'T12:00:00Z')).find(p => p.type === 'timeZoneName').value.replace('GMT', '') || '+00:00';\nconst addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);\nconst monday = vars.REPORT_MONDAY || ymd(new Date());\nconst fromDay = addDays(monday, -7), toDay = addDays(monday, -1);\nreturn [{ json: { monday, fromDay, toDay, from: `${fromDay}T00:00:00${offset(fromDay)}`, to: `${toDay}T23:59:59${offset(toDay)}` } }];"
+      }
+    },
+    {
+      "id": "abd4f81b-f021-5744-9ebe-e5d00747081a",
+      "name": "Shopify: last week orders",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        1300
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://{{ $vars.SHOP_DOMAIN || 'example-pro-supply.myshopify.com' }}/admin/api/2025-07/orders.json",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "shopifyAccessTokenApi",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "status",
+              "value": "any"
+            },
+            {
+              "name": "created_at_min",
+              "value": "={{ $json.from }}"
+            },
+            {
+              "name": "created_at_max",
+              "value": "={{ $json.to }}"
+            },
+            {
+              "name": "limit",
+              "value": "250"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "shopifyAccessTokenApi": {
+          "id": "YOUR_SHOPIFYACCESSTOKENAPI_CREDENTIAL_ID",
+          "name": "Shopify - Example Pro Supply"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "945fd5b4-32a3-5e65-b5ba-cf9dab7b5326",
+      "name": "Shopify: buyers",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        1300
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://{{ $vars.SHOP_DOMAIN || 'example-pro-supply.myshopify.com' }}/admin/api/2025-07/customers.json",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "shopifyAccessTokenApi",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "ids",
+              "value": "={{ [...new Set(($json.orders || []).map(o => o.customer && o.customer.id).filter(Boolean))].join(',') }}"
+            },
+            {
+              "name": "fields",
+              "value": "id,orders_count,tags"
+            },
+            {
+              "name": "limit",
+              "value": "250"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "shopifyAccessTokenApi": {
+          "id": "YOUR_SHOPIFYACCESSTOKENAPI_CREDENTIAL_ID",
+          "name": "Shopify - Example Pro Supply"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "bf8f57e6-f173-5a3e-bbad-c9116208a443",
+      "name": "QuickBooks: unpaid invoices",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        1300
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://quickbooks.api.intuit.com/v3/company/{{ $vars.QB_REALM_ID || 'EXAMPLE_REALM_ID' }}/query?minorversion=75",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "quickBooksOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "query",
+              "value": "select * from Invoice where Balance > '0' maxresults 1000"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "id": "YOUR_QUICKBOOKSOAUTH2API_CREDENTIAL_ID",
+          "name": "QuickBooks Online"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "f02d7ed4-de0a-59ae-bb43-2cf76f056fa0",
+      "name": "Reconciliation log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1100,
+        1300
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Store books (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Reconciliation log",
+          "cachedResultName": "Reconciliation log"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "31173184-4d46-5adf-88f6-29f63c719889",
+      "name": "Weekly summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        1300
+      ],
+      "parameters": {
+        "jsCode": "// Monday summary for the owner: sales, average order, repeat buyers, top products, wholesale clients, unpaid invoices.\nconst w = $('Last week (store time)').first().json;\nconst orders = ($('Shopify: last week orders').first().json.orders || []).filter(o => !o.cancelled_at);\nconst buyers = Object.fromEntries(($('Shopify: buyers').first().json.customers || []).map(c => [String(c.id), c]));\nconst unpaid = ((($('QuickBooks: unpaid invoices').first().json.QueryResponse) || {}).Invoice) || [];\nconst log = $('Reconciliation log').all().map(i => i.json).filter(r => r.date >= w.fromDay && r.date <= w.toDay);\n\nconst r2 = n => Math.round(Number(n || 0) * 100) / 100;\nconst usd = n => '$' + r2(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });\nconst t0 = Date.parse(w.from), t1 = Date.parse(w.to);\nconst inWeek = t => { const x = Date.parse(t); return x >= t0 && x <= t1; };\nconst isWholesale = o => /\\bwholesale\\b/i.test(String((o.customer && o.customer.tags) || ''));\n\nconst sales = r2(orders.reduce((s, o) => s + Number(o.subtotal_price), 0));\nlet refunded = 0;\nfor (const o of orders) for (const rf of o.refunds || []) if (inWeek(rf.created_at))\n  refunded += rf.refund_line_items.reduce((s, ri) => s + Number(ri.subtotal), 0);\nconst net = r2(sales - refunded);\nconst avg = orders.length ? r2(sales / orders.length) : 0;\n\nconst ids = [...new Set(orders.map(o => String(o.customer && o.customer.id)))];\nconst repeat = ids.filter(id => buyers[id] && Number(buyers[id].orders_count) > 1);\n\nconst prod = {};\nfor (const o of orders) for (const li of o.line_items) {\n  const p = prod[li.sku] || (prod[li.sku] = { sku: li.sku, title: li.title, qty: 0, revenue: 0 });\n  p.qty += li.quantity; p.revenue = r2(p.revenue + li.quantity * Number(li.price));\n}\nconst top = Object.values(prod).sort((a, b) => b.revenue - a.revenue).slice(0, 5);\n\nconst ws = {};\nfor (const o of orders.filter(isWholesale)) {\n  const name = (o.customer.default_address && o.customer.default_address.company) || o.email;\n  const c = ws[name] || (ws[name] = { name, orders: 0, revenue: 0 });\n  c.orders++; c.revenue = r2(c.revenue + Number(o.subtotal_price));\n}\nconst wholesale = Object.values(ws).sort((a, b) => b.revenue - a.revenue);\nconst wsShare = sales ? Math.round(wholesale.reduce((s, c) => s + c.revenue, 0) / sales * 100) : 0;\n\nconst today = Date.parse(w.monday + 'T00:00:00Z');\nconst open = unpaid.map(i => ({ doc: i.DocNumber, customer: (i.CustomerRef && i.CustomerRef.name) || '', balance: r2(i.Balance),\n  due: i.DueDate, overdue: Math.max(0, Math.round((today - Date.parse(i.DueDate + 'T00:00:00Z')) / 864e5)) }))\n  .sort((a, b) => b.overdue - a.overdue || b.balance - a.balance);\nconst openTotal = r2(open.reduce((s, i) => s + i.balance, 0));\nconst overdue = open.filter(i => i.overdue > 0);\n\nconst flagged = log.reduce((s, r) => s + Number(r.issues || 0), 0);\nconst summary = { week: `${w.fromDay} - ${w.toDay}`, orders: orders.length, sales, refunded: r2(refunded), net, avg,\n  buyers: ids.length, repeatBuyers: repeat.length, repeatShare: ids.length ? Math.round(repeat.length / ids.length * 100) : 0,\n  top, wholesale, wsShare, open, openTotal, overdue: overdue.length, overdueTotal: r2(overdue.reduce((s, i) => s + i.balance, 0)),\n  checks: log.length, flagged, flaggedList: log.filter(r => Number(r.issues) > 0).map(r => `${r.date}: ${r.issue_list}`) };\n\nconst row = cells => '<tr>' + cells.map(c => `<td style=\"padding:4px 10px\">${c}</td>`).join('') + '</tr>';\nconst html = `<h2>Week ${summary.week}, Example Pro Supply</h2>\n<p><b>Net sales ${usd(net)}</b> (${usd(sales)} orders, ${usd(refunded)} refunds) · ${orders.length} orders · average order ${usd(avg)}<br>\n${ids.length} buyers, ${repeat.length} of them repeat (${summary.repeatShare}%)</p>\n<h3>Top products</h3><table>${top.map(p => row([p.title, p.qty + ' pcs', usd(p.revenue)])).join('')}</table>\n<h3>Wholesale clients (${wsShare}% of sales)</h3><table>${wholesale.map(c => row([c.name, c.orders + ' orders', usd(c.revenue)])).join('')}</table>\n<h3>Unpaid invoices: ${open.length}, ${usd(openTotal)}${overdue.length ? `, overdue ${overdue.length} (${usd(summary.overdueTotal)})` : ''}</h3>\n<table>${open.map(i => row([i.doc, i.customer, usd(i.balance), i.overdue ? `<b>${i.overdue} days overdue</b>` : 'due ' + i.due])).join('')}</table>\n<h3>Nightly books checks: ${log.length} runs, ${flagged} issue(s) flagged</h3>${summary.flaggedList.map(s => `<div>${s}</div>`).join('')}`;\nreturn [{ json: { summary, subject: `Week ${summary.week}: ${usd(net)} net sales, ${open.length} unpaid invoices`, html } }];"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "63178f0e-a42f-5c02-a590-1aaa85b84793",
+      "name": "Email the owner",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1540,
+        1300
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $vars.OWNER_EMAIL || 'owner@example.com' }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_GMAILOAUTH2_CREDENTIAL_ID",
+          "name": "Gmail - reports@"
+        }
+      }
+    },
+    {
+      "id": "8bec4595-7448-5bd8-800d-194e02eb9389",
+      "name": "1 - Pull the day from Shopify",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        40
+      ],
+      "parameters": {
+        "content": "## 1 - Pull the day from Shopify\nEvery night at 2:00, store time. Orders created or changed yesterday (refunds are inside the orders), the Shopify Payments payout that covers the day and its balance transactions: charges, refunds, fees.",
+        "width": 1180,
+        "height": 140
+      }
+    },
+    {
+      "id": "d5941aef-afc8-52e1-8e03-1d37f8d76243",
+      "name": "2 - Book it in QuickBooks",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1140,
+        40
+      ],
+      "parameters": {
+        "content": "## 2 - Book it in QuickBooks\nPaid orders -> sales receipts, wholesale on terms -> invoices, refunds -> refund receipts. Sales tax from Shopify. Payout -> one deposit, fees as a separate expense line. Found by DocNumber SH-<order>, so a re-run never doubles.",
+        "width": 860,
+        "height": 140
+      }
+    },
+    {
+      "id": "506f91ed-788b-50ca-9e71-0168a6a9a263",
+      "name": "3 - Check: payout = orders - refunds - fees",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        480
+      ],
+      "parameters": {
+        "content": "## 3 - Check: payout = orders - refunds - fees\nBooks are read back after writing. Every order and refund must be there exactly once and with the same amount; the payout must equal charges - refunds - fees and be booked once. Anything off -> Slack and email with links.",
+        "width": 1400,
+        "height": 120
+      }
+    },
+    {
+      "id": "76180e5d-a4ac-55a5-b3e6-07b884be13f2",
+      "name": "4 - Monday: summary for the owner",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        1140
+      ],
+      "parameters": {
+        "content": "## 4 - Monday: summary for the owner\nLast week from Shopify and QuickBooks: net sales, average order, repeat buyers, top products, wholesale clients, unpaid and overdue invoices, and what the nightly checks flagged.",
+        "width": 1820,
+        "height": 140
+      }
+    }
+  ],
+  "connections": {
+    "Every night 2:00": {
+      "main": [
+        [
+          {
+            "node": "Yesterday (store time)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Yesterday (store time)": {
+      "main": [
+        [
+          {
+            "node": "Shopify: orders changed that day",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shopify: orders changed that day": {
+      "main": [
+        [
+          {
+            "node": "Shopify Payments: payouts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shopify Payments: payouts": {
+      "main": [
+        [
+          {
+            "node": "Payout transactions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Payout transactions": {
+      "main": [
+        [
+          {
+            "node": "Wholesale customer map",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wholesale customer map": {
+      "main": [
+        [
+          {
+            "node": "What to look up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "What to look up": {
+      "main": [
+        [
+          {
+            "node": "QuickBooks: what is booked",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "QuickBooks: what is booked": {
+      "main": [
+        [
+          {
+            "node": "Plan QuickBooks entries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan QuickBooks entries": {
+      "main": [
+        [
+          {
+            "node": "Entries to write",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Look up again",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Entries to write": {
+      "main": [
+        [
+          {
+            "node": "Create or update in QuickBooks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Look up again": {
+      "main": [
+        [
+          {
+            "node": "QuickBooks: re-read books",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "QuickBooks: re-read books": {
+      "main": [
+        [
+          {
+            "node": "Reconcile the day",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reconcile the day": {
+      "main": [
+        [
+          {
+            "node": "Post report to #accounting",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log the check",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Anything to look at?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything to look at?": {
+      "main": [
+        [
+          {
+            "node": "Email the bookkeeper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday 7:00": {
+      "main": [
+        [
+          {
+            "node": "Last week (store time)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Last week (store time)": {
+      "main": [
+        [
+          {
+            "node": "Shopify: last week orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shopify: last week orders": {
+      "main": [
+        [
+          {
+            "node": "Shopify: buyers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shopify: buyers": {
+      "main": [
+        [
+          {
+            "node": "QuickBooks: unpaid invoices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "QuickBooks: unpaid invoices": {
+      "main": [
+        [
+          {
+            "node": "Reconciliation log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reconciliation log": {
+      "main": [
+        [
+          {
+            "node": "Weekly summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly summary": {
+      "main": [
+        [
+          {
+            "node": "Email the owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/New_York"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [],
+  "active": false
+}

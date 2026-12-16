@@ -1,0 +1,952 @@
+{
+  "name": "Stock -> supplier PO draft -> Approve (demo, example data)",
+  "nodes": [
+    {
+      "id": "8a0e637b-fc92-52d7-b7bb-51b943a2b13e",
+      "name": "Every morning 6:30",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 6,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "76cfaa8c-90e3-5149-8ba3-a8b7fbef79a5",
+      "name": "Orders, last 90 days",
+      "type": "n8n-nodes-base.shopify",
+      "typeVersion": 1,
+      "position": [
+        220,
+        200
+      ],
+      "parameters": {
+        "authentication": "accessToken",
+        "resource": "order",
+        "operation": "getAll",
+        "returnAll": true,
+        "options": {
+          "status": "any",
+          "createdAtMin": "={{ $now.minus({ days: 90 }).toISO() }}"
+        }
+      },
+      "credentials": {
+        "shopifyAccessTokenApi": {
+          "id": "YOUR_SHOPIFYACCESSTOKENAPI_CREDENTIAL_ID",
+          "name": "Shopify (store admin token)"
+        }
+      },
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "571493dd-1ac5-55bc-b864-513fba5a40bd",
+      "name": "Products and stock",
+      "type": "n8n-nodes-base.shopify",
+      "typeVersion": 1,
+      "position": [
+        440,
+        200
+      ],
+      "parameters": {
+        "authentication": "accessToken",
+        "resource": "product",
+        "operation": "getAll",
+        "returnAll": true,
+        "additionalFields": {}
+      },
+      "credentials": {
+        "shopifyAccessTokenApi": {
+          "id": "YOUR_SHOPIFYACCESSTOKENAPI_CREDENTIAL_ID",
+          "name": "Shopify (store admin token)"
+        }
+      },
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "90d67e8e-a499-5d32-8bd9-d68609878377",
+      "name": "SKU settings",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        660,
+        200
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Purchasing (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "SKU settings",
+          "cachedResultName": "SKU settings"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "15e9f1a5-1aca-5d17-b111-bb6f4fda43a0",
+      "name": "Suppliers",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        880,
+        200
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Purchasing (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Suppliers",
+          "cachedResultName": "Suppliers"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "86d236b9-a04e-555e-b04e-831a03397967",
+      "name": "Open POs (in transit)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1100,
+        200
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Purchasing (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Open POs",
+          "cachedResultName": "Open POs"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "status",
+              "lookupValue": "in_transit"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "29c1e9bd-ecc9-5402-a505-379a7cfc6b58",
+      "name": "Demand, days to zero, reorder point",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Per SKU: daily demand, days to zero, reorder point, order quantity.\n// EXAMPLE FORMULA (each store sets its own rules; these are the demo's):\n//   daily demand   = units sold in the last 90 days / 90\n//   days to zero   = on hand / daily demand\n//   safety stock   = daily demand x safety days\n//   reorder point  = daily demand x supplier lead time + safety stock\n//   reorder when     on hand + in transit <= reorder point      (in transit = POs already sent, so nothing is ordered twice)\n//   order quantity = daily demand x (lead time + cover days) + safety stock - on hand - in transit,\n//                    rounded up to the pack size, at least the SKU minimum\nconst HISTORY_DAYS = 90;\nconst DAY = 86400000;\nconst now = new Date($now.toISO());\nconst settings = Object.fromEntries($('SKU settings').all().map(i => [String(i.json.sku), i.json]));\nconst suppliers = Object.fromEntries($('Suppliers').all().map(i => [String(i.json.supplier), i.json]));\nconst transit = $('Open POs (in transit)').all().map(i => i.json).filter(r => r.sku && String(r.status) === 'in_transit');\n\nconst sold = {};\nfor (const { json: o } of $('Orders, last 90 days').all()) {\n  if (o.cancelled_at || !Array.isArray(o.line_items)) continue;\n  for (const li of o.line_items) if (li.sku) sold[li.sku] = (sold[li.sku] || 0) + Number(li.quantity || 0);\n}\n\nconst r1 = n => Math.round(n * 10) / 10;\nconst out = [];\nfor (const { json: p } of $('Products and stock').all()) {\n  for (const v of p.variants || []) {\n    const s = settings[v.sku];\n    if (!s) continue;                                   // not a purchased SKU (no supplier settings)\n    const sup = suppliers[s.supplier] || {};\n    const lead = Number(sup.lead_time_days);\n    const cover = Number(sup.cover_days);\n    const daily = (sold[v.sku] || 0) / HISTORY_DAYS;\n    const onHand = Math.max(0, Number(v.inventory_quantity) || 0);\n    const open = transit.filter(t => t.sku === v.sku);\n    const inTransit = open.reduce((a, t) => a + Number(t.qty || 0), 0);\n    const eta = open.map(t => String(t.eta)).sort()[0] || null;\n    const safety = daily * Number(s.safety_days);\n    const reorderPoint = daily * lead + safety;\n    const daysToZero = daily > 0 ? onHand / daily : null;\n    // next delivery: the earliest PO already on the way, otherwise an order placed today\n    const daysToDelivery = eta ? Math.max(0, Math.ceil((new Date(eta) - now) / DAY)) : lead;\n    const reorder = daily > 0 && onHand + inTransit <= reorderPoint;\n    let need = 0, qty = 0;\n    const pack = Math.max(1, Number(s.pack_size) || 1);\n    if (reorder) {\n      need = daily * (lead + cover) + safety - onHand - inTransit;\n      qty = Math.max(Math.ceil(need / pack) * pack, Math.ceil(Number(s.min_qty || 0) / pack) * pack);\n    }\n    out.push({ json: {\n      sku: v.sku, title: s.title || `${p.title} ${v.title || ''}`.trim(), supplier: s.supplier,\n      onHand, inTransit, eta, daily: r1(daily), daysToZero: daysToZero == null ? null : r1(daysToZero),\n      reorderPoint: r1(reorderPoint), leadTime: lead, daysToDelivery, reorder,\n      need: r1(need), pack, qty, unitCost: Number(s.unit_cost), lineTotal: Math.round(qty * Number(s.unit_cost) * 100) / 100,\n      runsOutBeforeDelivery: daysToZero != null && daysToZero < daysToDelivery,\n    } });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "c67e020b-2905-5a21-afca-80975b46d6ad",
+      "name": "Runs out before delivery?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        120
+      ],
+      "parameters": {
+        "jsCode": "// Morning alert: SKUs that will be at zero before the next delivery can arrive.\nconst risk = $input.all().map(i => i.json).filter(x => x.runsOutBeforeDelivery)\n  .sort((a, b) => a.daysToZero - b.daysToZero);\nif (!risk.length) return [];\nconst rows = risk.map(x => `• *${x.sku}* ${x.title}: ${x.onHand} on hand, ~${x.daysToZero} days left, ` +\n  (x.eta ? `PO on the way, arrives in ${x.daysToDelivery} days` : `new order needs ${x.leadTime} days`)).join('\\n');\nreturn [{ json: { count: risk.length, slackText:\n  `:rotating_light: *${risk.length} SKU(s) will run out before the delivery arrives*\\n${rows}\\n` +\n  `_Options: rush order, partial transfer, or pause ads on these items._` } }];"
+      }
+    },
+    {
+      "id": "0a49d41e-be46-5b3d-aa93-cd7beccf1bce",
+      "name": "Morning alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1780,
+        120
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#purchasing",
+          "cachedResultName": "#purchasing"
+        },
+        "text": "={{ $json.slackText }}",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - purchasing"
+        }
+      }
+    },
+    {
+      "id": "2119ea25-9863-5afb-a7b3-8b8dbe1023c7",
+      "name": "Group by supplier: pack + minimum",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        320
+      ],
+      "parameters": {
+        "jsCode": "// Lines below the reorder point -> one PO draft per supplier. Supplier minimum order value is checked, not forced.\nconst sup = Object.fromEntries($('Suppliers').all().map(i => [String(i.json.supplier), i.json]));\nconst today = $now.toISODate();\nconst byS = {};\nfor (const { json: x } of $input.all()) {\n  if (!x.reorder || x.qty <= 0) continue;\n  (byS[x.supplier] ??= []).push(x);\n}\nreturn Object.entries(byS).map(([name, lines]) => {\n  const s = sup[name] || {};\n  const total = Math.round(lines.reduce((a, l) => a + l.lineTotal, 0) * 100) / 100;\n  const minValue = Number(s.min_order_value || 0);\n  return { json: {\n    poNumber: `PO-${today.replace(/-/g, '')}-${s.code || name.replace(/\\W+/g, '').toUpperCase()}`,\n    date: today, supplier: name, supplierEmail: s.email, leadTime: Number(s.lead_time_days),\n    lines: lines.sort((a, b) => a.daysToZero - b.daysToZero), lineCount: lines.length, total,\n    minValue, belowMinimum: total < minValue,\n  } };\n});"
+      }
+    },
+    {
+      "id": "10f5db6d-a92b-5ce5-8b06-cf12c41eec6d",
+      "name": "Loop over suppliers",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        0,
+        600
+      ],
+      "parameters": {
+        "options": {}
+      }
+    },
+    {
+      "id": "5d998a67-9d67-587a-95cf-6c15c0874ba7",
+      "name": "PO draft rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        660
+      ],
+      "parameters": {
+        "jsCode": "// PO draft = rows in the \"PO drafts\" tab. The manager can change qty there before sending.\nconst po = $input.first().json;\nreturn po.lines.map(l => ({ json: {\n  po_number: po.poNumber, date: po.date, supplier: po.supplier, sku: l.sku, item: l.title,\n  on_hand: l.onHand, in_transit: l.inTransit, days_to_zero: l.daysToZero, reorder_point: l.reorderPoint,\n  need: l.need, pack: l.pack, qty: l.qty, unit_cost: l.unitCost, line_total: l.lineTotal, status: 'draft' } }));"
+      }
+    },
+    {
+      "id": "dff2a441-c7f4-52be-946d-f1358ad84f93",
+      "name": "Write PO draft (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        440,
+        660
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Purchasing (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "PO drafts",
+          "cachedResultName": "PO drafts"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "2e61a3d3-1bfd-546c-918b-0176d0355dd8",
+      "name": "Summary for manager",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        660
+      ],
+      "parameters": {
+        "jsCode": "// One Slack message per supplier: \"Supplier A: 6 lines, $1,240\" + the lines + Approve / Edit.\nconst po = $('Loop over suppliers').first().json;\nconst money = n => '$' + n.toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 });\nconst rows = po.lines.map(l => `• ${l.qty} × ${l.title} (${l.sku}) - ${l.onHand} on hand, ~${l.daysToZero} days left`).join('\\n');\nconst warn = po.belowMinimum ? `\\n:warning: Below ${po.supplier}'s minimum order (${money(po.minValue)}). Edit to top up, or approve anyway.` : '';\nreturn [{ json: { poNumber: po.poNumber, slackText:\n  `*${po.supplier}: ${po.lineCount} lines, ${money(po.total)}*  ·  ${po.poNumber}\\n${rows}${warn}\\n` +\n  `Draft: https://docs.google.com/spreadsheets/d/${'EXAMPLE_SHEET_ID'} (tab \"PO drafts\")` } }];"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "9a77988d-9424-5ff8-8da0-37ad2c287c92",
+      "name": "Ask manager: Approve / Edit",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        880,
+        660
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendAndWait",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#purchasing",
+          "cachedResultName": "#purchasing"
+        },
+        "message": "={{ $json.slackText }}",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double",
+            "approveLabel": "Approve",
+            "disapproveLabel": "Edit"
+          }
+        },
+        "options": {
+          "limitWaitTime": {
+            "values": {
+              "limitType": "afterTimeInterval",
+              "resumeAmount": 20,
+              "resumeUnit": "hours"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - purchasing"
+        }
+      }
+    },
+    {
+      "id": "1880f8dc-6ddd-59c4-aae0-d9975a2f1f3f",
+      "name": "Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        660
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d92e2b82-07e4-532d-9ab5-436a3230c39f",
+              "leftValue": "={{ $json.data.approved }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "954f8438-8f30-5340-8702-092c222fb45e",
+      "name": "Wait for edits in the sheet",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1320,
+        780
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendAndWait",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#purchasing",
+          "cachedResultName": "#purchasing"
+        },
+        "message": "=Change qty in the PO drafts tab ({{ $('Summary for manager').first().json.poNumber }}), set 0 to drop a line, then press Send PO.",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "single",
+            "approveLabel": "Send PO"
+          }
+        },
+        "options": {
+          "limitWaitTime": {
+            "values": {
+              "limitType": "afterTimeInterval",
+              "resumeAmount": 20,
+              "resumeUnit": "hours"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - purchasing"
+        }
+      }
+    },
+    {
+      "id": "1fad68e3-df1f-50ec-bff5-f39da338ba9b",
+      "name": "Re-read PO draft",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1560,
+        640
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Purchasing (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "PO drafts",
+          "cachedResultName": "PO drafts"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "po_number",
+              "lookupValue": "={{ $('Summary for manager').first().json.poNumber }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "2d15518d-d005-5504-b4b6-480c3bc8a330",
+      "name": "Build PO email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        1060
+      ],
+      "parameters": {
+        "jsCode": "// Build the PO from the draft rows as they are now (after any edits). qty 0 = line removed.\nconst po = $('Loop over suppliers').first().json;\nconst rows = $input.all().map(i => i.json).filter(r => Number(r.qty) > 0);\nconst total = Math.round(rows.reduce((a, r) => a + Number(r.qty) * Number(r.unit_cost), 0) * 100) / 100;\nconst tr = rows.map(r => `<tr><td>${r.sku}</td><td>${r.item}</td><td align=\"right\">${r.qty}</td>` +\n  `<td align=\"right\">${Number(r.unit_cost).toFixed(2)}</td><td align=\"right\">${(r.qty * r.unit_cost).toFixed(2)}</td></tr>`).join('');\nconst csv = ['sku,item,qty,unit_cost', ...rows.map(r => `${r.sku},\"${r.item}\",${r.qty},${r.unit_cost}`)].join('\\n');\nreturn [{\n  json: { poNumber: po.poNumber, supplier: po.supplier, to: po.supplierEmail, leadTime: po.leadTime, rows, total,\n    subject: `Purchase order ${po.poNumber} - Example Pro Supply`,\n    html: `<div style=\"font-family:Arial,sans-serif;font-size:14px\"><p>Hello ${po.supplier} team,</p>\n      <p>Please find purchase order ${po.poNumber} below and attached (CSV).</p>\n      <table cellpadding=\"5\" border=\"1\" style=\"border-collapse:collapse\"><tr><th>SKU</th><th>Item</th><th>Qty</th><th>Unit</th><th>Total</th></tr>${tr}</table>\n      <p><b>Total: $${total.toFixed(2)}</b></p><p>Please confirm the ship date. Thank you.<br>Purchasing, Example Pro Supply</p></div>` },\n  binary: { data: { data: Buffer.from(csv).toString('base64'), mimeType: 'text/csv', fileName: `${po.poNumber}.csv` } },\n}];"
+      }
+    },
+    {
+      "id": "26453bba-6f61-5d27-804c-bfb87cc3631c",
+      "name": "Email PO to supplier",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        660,
+        1060
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false,
+          "attachmentsUi": {
+            "attachmentsBinary": [
+              {
+                "property": "data"
+              }
+            ]
+          }
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_GMAILOAUTH2_CREDENTIAL_ID",
+          "name": "Gmail - purchasing@"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "ca3156d1-34ec-5576-937b-f2ff67f8139e",
+      "name": "Lines in transit",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        1060
+      ],
+      "parameters": {
+        "jsCode": "// Mark every sent line \"in transit\" with an ETA. Tomorrow's run counts it, so the SKU is not ordered twice.\nconst po = $('Build PO email').first().json;\nconst eta = new Date(new Date($now.toISO()).getTime() + po.leadTime * 86400000).toISOString().slice(0, 10);\nreturn po.rows.map(r => ({ json: { po_number: po.poNumber, supplier: po.supplier, sku: r.sku, qty: Number(r.qty),\n  sent: $now.toISODate(), eta, status: 'in_transit' } }));"
+      }
+    },
+    {
+      "id": "0f1608a6-31e5-5d3e-9c4e-55a6f24efa6b",
+      "name": "Mark in transit",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1100,
+        1060
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Purchasing (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Open POs",
+          "cachedResultName": "Open POs"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "aa876aab-5cf7-57ed-a2a7-a1a8b7aa60d7",
+      "name": "Post: PO sent",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1320,
+        1060
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#purchasing",
+          "cachedResultName": "#purchasing"
+        },
+        "text": "=:white_check_mark: {{ $('Build PO email').first().json.poNumber }} sent to {{ $('Build PO email').first().json.supplier }} ({{ $('Build PO email').first().json.rows.length }} lines, ${{ $('Build PO email').first().json.total }}). Marked in transit.",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - purchasing"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "62604e05-fd69-5e0e-a233-15ebf8f20194",
+      "name": "1 - Read sales and stock",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        50
+      ],
+      "parameters": {
+        "content": "## 1 - Read sales and stock\nEvery morning: Shopify orders of the last 90 days, products with stock. Google Sheets: SKU settings (supplier, pack, minimum, safety days, cost), suppliers (lead time, cover days, minimum order, email), POs already in transit.",
+        "width": 1300,
+        "height": 120
+      }
+    },
+    {
+      "id": "92f7e63a-6527-50eb-bdff-6a749ff5e3a9",
+      "name": "2 - Example formula",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1280,
+        -60
+      ],
+      "parameters": {
+        "content": "## 2 - Example formula\nDaily demand = 90-day sales / 90. Reorder point = demand x lead time + safety stock. Reorder when on hand + in transit <= reorder point. Qty up to lead + cover days, rounded to the pack, at least the minimum. Alert if stock hits zero before delivery.",
+        "width": 720,
+        "height": 160
+      }
+    },
+    {
+      "id": "75a3572a-8bbf-59a1-bd15-16b003469bfd",
+      "name": "3 - Draft PO, a person approves",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        512
+      ],
+      "parameters": {
+        "content": "## 3 - Draft PO, a person approves\nOne loop pass per supplier: rows in the PO drafts tab, Slack 'Supplier A: 6 lines, $1,240' with Approve / Edit. Edit -> change qty in the sheet, press Send PO. Either way the PO is rebuilt from the sheet as it is now.",
+        "width": 2000,
+        "height": 76
+      }
+    },
+    {
+      "id": "cc6361e0-d66a-5cc6-a8f6-e66d5ae66a4a",
+      "name": "4 - Send and mark in transit",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        380,
+        935
+      ],
+      "parameters": {
+        "content": "## 4 - Send and mark in transit\nEmail with the PO table + CSV to the supplier, every line written to Open POs as in transit with an ETA, team told. Tomorrow's run counts in-transit stock, so nothing is ordered twice.",
+        "width": 1160,
+        "height": 100
+      }
+    }
+  ],
+  "connections": {
+    "Every morning 6:30": {
+      "main": [
+        [
+          {
+            "node": "Orders, last 90 days",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Orders, last 90 days": {
+      "main": [
+        [
+          {
+            "node": "Products and stock",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Products and stock": {
+      "main": [
+        [
+          {
+            "node": "SKU settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SKU settings": {
+      "main": [
+        [
+          {
+            "node": "Suppliers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Suppliers": {
+      "main": [
+        [
+          {
+            "node": "Open POs (in transit)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open POs (in transit)": {
+      "main": [
+        [
+          {
+            "node": "Demand, days to zero, reorder point",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demand, days to zero, reorder point": {
+      "main": [
+        [
+          {
+            "node": "Runs out before delivery?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Group by supplier: pack + minimum",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Runs out before delivery?": {
+      "main": [
+        [
+          {
+            "node": "Morning alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Group by supplier: pack + minimum": {
+      "main": [
+        [
+          {
+            "node": "Loop over suppliers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PO draft rows": {
+      "main": [
+        [
+          {
+            "node": "Write PO draft (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write PO draft (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Summary for manager",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summary for manager": {
+      "main": [
+        [
+          {
+            "node": "Ask manager: Approve / Edit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask manager: Approve / Edit": {
+      "main": [
+        [
+          {
+            "node": "Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for edits in the sheet": {
+      "main": [
+        [
+          {
+            "node": "Re-read PO draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Re-read PO draft": {
+      "main": [
+        [
+          {
+            "node": "Build PO email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build PO email": {
+      "main": [
+        [
+          {
+            "node": "Email PO to supplier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email PO to supplier": {
+      "main": [
+        [
+          {
+            "node": "Lines in transit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lines in transit": {
+      "main": [
+        [
+          {
+            "node": "Mark in transit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark in transit": {
+      "main": [
+        [
+          {
+            "node": "Post: PO sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post: PO sent": {
+      "main": [
+        [
+          {
+            "node": "Loop over suppliers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop over suppliers": {
+      "main": [
+        [],
+        [
+          {
+            "node": "PO draft rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved?": {
+      "main": [
+        [
+          {
+            "node": "Re-read PO draft",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait for edits in the sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/New_York"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [],
+  "active": false
+}

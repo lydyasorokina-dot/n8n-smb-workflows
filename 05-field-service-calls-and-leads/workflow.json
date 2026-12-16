@@ -1,0 +1,1940 @@
+{
+  "name": "Calls and leads answered in a minute, booked or followed up (demo, example data)",
+  "nodes": [
+    {
+      "id": "f936ebba-8cd0-535a-84ab-d92fba99433b",
+      "name": "Missed call (Twilio)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        160
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "missed-call",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "PLACEHOLDER_WEBHOOK_ID_1"
+    },
+    {
+      "id": "85ea8511-25e8-5b70-a0a0-da61414ae2fe",
+      "name": "Normalize missed call",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        160
+      ],
+      "parameters": {
+        "jsCode": "// Twilio call-status callback for the main number. Only calls nobody picked up (people or the voice AI) become leads.\nconst b = $input.first().json.body || {};\nconst status = String(b.DialCallStatus || b.CallStatus || '').toLowerCase();\nreturn [{ json: {\n  source: 'Missed call', needsReply: ['no-answer', 'busy', 'failed', 'canceled'].includes(status),\n  name: '', phone: String(b.From || ''), email: '', zip: '', address: '', service: '', issue: '',\n  urgency: 'unknown', window: null, wantsPerson: false, receivedAt: $now.toUTC().toISO(), ref: b.CallSid || '' } }];"
+      }
+    },
+    {
+      "id": "3a126995-1307-5358-afdc-ae89092864ad",
+      "name": "New lead (web / Angi / LSA)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        360
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "new-lead",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "PLACEHOLDER_WEBHOOK_ID_2"
+    },
+    {
+      "id": "6e465ae9-c6f2-5824-945a-8d0945d17fc4",
+      "name": "Normalize web lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        360
+      ],
+      "parameters": {
+        "jsCode": "// One webhook for the website form, Angi and Google Local Services leads; each sends its own shape.\nconst b = $input.first().json.body || {};\nconst src = String(b.source || 'website').toLowerCase();\nconst e164 = p => { const s = String(p || '').replace(/[^\\d+]/g, ''); const d = s.replace(/^\\+?1?/, '');\n  return d.length === 10 ? '+1' + d : s; };\nlet l;\nif (src === 'angi') l = { source: 'Angi', name: [b.firstName, b.lastName].filter(Boolean).join(' '), phone: b.primaryPhone,\n  email: b.email, zip: b.postalCode, address: b.address1, service: b.taskName, issue: b.comments, ref: b.srOid };\nelse if (src === 'google_lsa') l = { source: 'Google LSA', name: b.consumer_name, phone: b.consumer_phone,\n  email: b.consumer_email, zip: b.postal_code, address: '', service: b.job_type, issue: b.message, ref: b.lead_id };\nelse l = { source: 'Website', name: b.name, phone: b.phone, email: b.email, zip: b.zip, address: b.address,\n  service: b.service, issue: b.message, ref: b.form_id };\nreturn [{ json: { ...l, name: String(l.name || '').trim(), phone: e164(l.phone), email: String(l.email || '').trim().toLowerCase(),\n  zip: String(l.zip || '').slice(0, 5), address: l.address || '', service: l.service || '', issue: String(l.issue || '').trim(),\n  needsReply: true, urgency: 'unknown', window: null, wantsPerson: false, receivedAt: $now.toUTC().toISO(), ref: l.ref || '' } }];"
+      }
+    },
+    {
+      "id": "9f409fbc-0c7a-59c3-9c32-a0ce88e5acad",
+      "name": "Voice call ended (Retell)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        560
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "voice-call-ended",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "PLACEHOLDER_WEBHOOK_ID_3"
+    },
+    {
+      "id": "5bb66ffe-f7ab-5eee-9057-35b46704abfb",
+      "name": "Call analyzed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        220,
+        560
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d75d8e9d-0b27-5292-89bd-b036453a33d9",
+              "leftValue": "={{ $json.body.event }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "call_analyzed"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "bfc8fa67-f78f-524d-b798-b06aac97e801",
+      "name": "Read call transcript",
+      "type": "@n8n/n8n-nodes-langchain.informationExtractor",
+      "typeVersion": 1.2,
+      "position": [
+        440,
+        560
+      ],
+      "parameters": {
+        "text": "={{ $json.body.call.transcript }}",
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"name\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"caller's name as said\"\n    },\n    \"service\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"short job name, e.g. 'Drain cleaning', 'Furnace repair'\"\n    },\n    \"issue\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"what is wrong, in the caller's words, one sentence\"\n    },\n    \"urgency\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"emergency\",\n        \"soon\",\n        \"routine\"\n      ],\n      \"description\": \"emergency = water running / flooding / sewage / no heat in cold weather / gas smell\"\n    },\n    \"address\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"street address as confirmed on the call\"\n    },\n    \"zip\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ]\n    },\n    \"chosen_window_start\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"start of the window the caller accepted, copied exactly from the check_availability tool result; null if none accepted\"\n    },\n    \"wants_person\": {\n      \"type\": \"boolean\",\n      \"description\": \"caller asked to speak with a person\"\n    }\n  },\n  \"required\": [\n    \"urgency\",\n    \"wants_person\"\n  ]\n}",
+        "options": {
+          "systemPromptTemplate": "You read transcripts of calls answered by the voice assistant of a plumbing and HVAC company. Fill the fields only from what was said or returned by tools in the transcript. Do not guess: leave a field null if it was not said. Only fill chosen_window_start if the caller clearly agreed to one of the offered windows."
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "id": "259986b9-67fd-5683-8119-dbf92a2cde5c",
+      "name": "Claude model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [
+        440,
+        740
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "claude-sonnet-4-5-20250929",
+          "cachedResultName": "Claude Sonnet 4.5"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "credentials": {
+        "anthropicApi": {
+          "id": "YOUR_ANTHROPICAPI_CREDENTIAL_ID",
+          "name": "Anthropic API"
+        }
+      }
+    },
+    {
+      "id": "dddbd504-c3a7-5c9f-a03a-1d01488e961e",
+      "name": "Normalize voice lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        560
+      ],
+      "parameters": {
+        "jsCode": "// What the voice AI learned on the call (read from the transcript by Claude) plus the caller's number from Retell.\nconst call = ($('Voice call ended (Retell)').first().json.body || {}).call || {};\nconst x = $input.first().json.output || {};\nconst e164 = p => { const s = String(p || '').replace(/[^\\d+]/g, ''); const d = s.replace(/^\\+?1?/, '');\n  return d.length === 10 ? '+1' + d : s; };\nreturn [{ json: { source: 'Voice AI', needsReply: true, name: x.name || '', phone: e164(call.from_number), email: '',\n  zip: String(x.zip || '').slice(0, 5), address: x.address || '', service: x.service || '', issue: x.issue || '',\n  urgency: x.urgency || 'unknown', window: x.chosen_window_start || null, wantsPerson: Boolean(x.wants_person),\n  receivedAt: call.start_timestamp ? new Date(call.start_timestamp).toISOString() : $now.toUTC().toISO(), ref: call.call_id || '' } }];"
+      }
+    },
+    {
+      "id": "924827bd-6d4d-5437-a40f-423b8ed76f00",
+      "name": "Find lead by phone",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        920,
+        360
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Leads desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads",
+          "cachedResultName": "Leads"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "phone",
+              "lookupValue": "={{ $json.phone }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "5b4b3896-d73f-5355-9421-d77ac2c77c1c",
+      "name": "Lead rules",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1140,
+        360
+      ],
+      "parameters": {
+        "jsCode": "// One set of rules for every way a lead comes in. Settings first: the owner changes them, not the logic.\nconst COMPANY = 'Example Home Services';\nconst OFFICE = '(614) 555-0100';\nconst TZ = 'America/New_York';\nconst SERVICE_ZIPS = ['43201', '43202', '43203', '43204', '43205', '43206', '43207', '43209', '43210', '43211', '43212', '43214'];\nconst BOOK_URL = 'https://schedule.example-home-services.com/';\nconst ON_CALL = { name: 'Mike', phone: '+16145550199' };\nconst EMERGENCY = /burst|flood|water (is )?(everywhere|pouring|coming)|no heat|gas smell|smells? (like |of )?gas|sewage|backing up|carbon monoxide|no water/i;\n\nconst pick = n => { try { return $(n).isExecuted ? $(n).first().json : null; } catch (e) { return null; } };\nconst lead = pick('Normalize voice lead') || pick('Normalize web lead') || pick('Normalize missed call');\nconst prev = $input.all().map(i => i.json).filter(r => r.lead_id)\n  .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0] || null;\nconst now = $now;\nconst first = (lead.name || '').split(' ')[0];\nconst hi = first ? `Hi ${first}` : 'Hi';\nconst svc = String(lead.service || '').toLowerCase();\nconst inArea = !/^\\d{5}$/.test(lead.zip) || SERVICE_ZIPS.includes(lead.zip);      // unknown ZIP: ask on the phone\nconst emergency = lead.urgency === 'emergency' || EMERGENCY.test(lead.issue + ' ' + lead.service);\nconst recent = prev && now.diff(DateTime.fromISO(prev.created_at), 'days').days < 30;\nconst reuse = recent && !['lost', 'completed', 'out_of_area'].includes(prev.status);\nconst leadId = reuse ? prev.lead_id : `L-${now.setZone(TZ).toFormat('MMdd-HHmm')}-${lead.phone.slice(-4)}`;\nconst link = `${BOOK_URL}?lead=${leadId}`;\n\nlet route;\nif (!lead.needsReply) route = 'skip';                                            // somebody answered the call\nelse if (prev && prev.status === 'opted_out') route = 'to_person';               // never text after STOP\nelse if (reuse && (prev.owner === 'human' || ['replied', 'booked', 'emergency'].includes(prev.status))) route = 'to_person';\nelse if (!inArea) route = 'out_of_area';\nelse if (emergency) route = 'emergency';\nelse if (lead.wantsPerson) route = 'to_person';\nelse if (lead.source === 'Voice AI' && lead.window) route = 'booked';\nelse route = 'contact';\n\nconst start = lead.window ? DateTime.fromISO(lead.window, { zone: TZ }) : null;\nconst label = start ? `${start.toFormat('cccc, LLL d')}, ${start.toFormat('h a')} to ${start.plus({ hours: 2 }).toFormat('h a')}` : '';\nconst trade = /heat|furnace|ac|air|hvac|cool|boiler/i.test(svc) ? 'HVAC company' : 'plumber';\n\nlet sms = null, email = null;\nif (route === 'contact') {\n  if (lead.source === 'Missed call')\n    sms = `Hi, it's ${COMPANY}. Sorry we missed your call, the team is out on jobs. Book a time here: ${link} or reply with what's going on and we'll text you back. Reply STOP to opt out.`;\n  else if (lead.source === 'Voice AI')\n    sms = `${hi}, thanks for calling ${COMPANY}. Here's the link to pick a time whenever you're ready: ${link} Or just reply here. Reply STOP to opt out.`;\n  else\n    sms = `${hi}, thanks for reaching out to ${COMPANY}${svc ? ' about your ' + svc : ''}. Pick a time that works for you: ${link} or reply here with any questions. Reply STOP to opt out.`;\n  if (lead.email) email = {\n    subject: `Your ${svc || 'service'} request - pick a time`,\n    body: `${hi},\\n\\nThanks for reaching out to ${COMPANY}. We got your request${lead.issue ? ': \"' + lead.issue + '\"' : ''}.\\n\\n` +\n      `You can pick a time that suits you here: ${link}\\nArrival windows are 2 hours, and the tech texts you when they're on the way.\\n\\n` +\n      `If it's easier, just reply to this email or text us at ${OFFICE}.\\n\\n${COMPANY}` };\n}\nif (route === 'emergency')\n  sms = `${hi}, it's ${COMPANY}. Our on-call tech ${ON_CALL.name} has your details and will call you within 10 minutes. If water is running, turn off the main shut-off valve. If you smell gas, leave the house and call 911 from outside.`;\nif (route === 'out_of_area')\n  sms = `${hi}, thanks for contacting ${COMPANY}. Sorry, ${lead.zip} is outside the area we cover, so we can't get a tech to you. A local licensed ${trade} will be quicker for you.`;\nif (route === 'booked')\n  sms = `${hi}, you're booked with ${COMPANY}: ${label}${lead.address ? ' at ' + lead.address : ''}. The tech will text when on the way. Need to change it? Just reply here.`;\n\nconst spoken = lead.phone.replace(/^\\+1/, '').split('').join(' ');\nconst page = route === 'emergency'\n  ? `Emergency lead for ${COMPANY}. ${lead.issue || lead.service}. Customer ${lead.name || 'name unknown'}, phone ${spoken}. Address ${lead.address || 'not given, call them'}. Details are in Slack.`\n  : null;\nconst event = route === 'booked' ? {\n  start: start.toISO(), end: start.plus({ hours: 2 }).toISO(), summary: `${lead.service || 'Service call'} - ${lead.name || lead.phone}`,\n  location: [lead.address, lead.zip].filter(Boolean).join(', '),\n  description: `${lead.issue}\\nPhone: ${lead.phone}\\nLead: ${leadId} (booked by voice AI)` } : null;\n\nconst status = { contact: 'contacted', emergency: 'emergency', out_of_area: 'out_of_area', booked: 'booked',\n  to_person: prev && prev.status === 'opted_out' ? 'opted_out' : (reuse ? prev.status : 'new'), skip: 'skip' }[route];\nconst created = reuse ? prev.created_at : lead.receivedAt;\nconst replied = ['contact', 'emergency', 'out_of_area', 'booked'].includes(route) || lead.source === 'Voice AI';\nconst firstReply = (reuse && prev.first_reply_at) || (replied ? (lead.source === 'Voice AI' ? lead.receivedAt : now.toUTC().toISO()) : '');\nconst keep = (k, v) => (v !== undefined && v !== null && v !== '') ? v : (reuse ? prev[k] || '' : '');\nconst row = {\n  lead_id: leadId, created_at: created, source: reuse ? prev.source : lead.source,\n  name: keep('name', lead.name), phone: lead.phone, email: keep('email', lead.email), zip: keep('zip', lead.zip),\n  address: keep('address', lead.address), service: keep('service', lead.service), issue: keep('issue', lead.issue),\n  urgency: emergency ? 'emergency' : keep('urgency', lead.urgency === 'unknown' ? '' : lead.urgency),\n  status, owner: ['emergency', 'to_person'].includes(route) ? 'human' : keep('owner', 'auto'),\n  first_reply_at: firstReply,\n  response_sec: firstReply ? Math.max(0, Math.round((DateTime.fromISO(firstReply) - DateTime.fromISO(created)) / 1000)) : '',\n  touches: reuse ? prev.touches || 0 : 0, last_touch_at: reuse ? prev.last_touch_at || '' : '', replied_at: reuse ? prev.replied_at || '' : '',\n  booked_for: route === 'booked' ? start.toUTC().toISO() : keep('booked_for', ''), completed_at: reuse ? prev.completed_at || '' : '',\n  lost_reason: route === 'out_of_area' ? 'outside service area' : '' };\n\nconst why = { contact: 'auto reply sent, follow-up on', emergency: `on-call ${ON_CALL.name} paged`, out_of_area: 'outside area, polite no sent',\n  booked: `booked by voice AI: ${label}`, to_person: lead.wantsPerson ? 'asked for a person - call them back' : 'already talking to us, no auto text', skip: '' }[route];\nconst head = route === 'emergency' ? ':rotating_light: *EMERGENCY*' : ':telephone_receiver: *New lead*';\nconst slack = `${head} · ${lead.source} · ${lead.name || 'no name'} · ${lead.phone}${lead.zip ? ' · ' + lead.zip : ''}\\n` +\n  `> ${lead.issue || lead.service || '(no details yet)'}\\n${why}. To take over: call or text them and set owner = human in Leads. Any customer reply stops the automation.`;\n\nreturn [{ json: { route, leadId, phone: lead.phone, sms, email, page, event, slack, row } }];"
+      }
+    },
+    {
+      "id": "46cbd1ac-d95a-555f-b973-8b8eb6e55c58",
+      "name": "Route",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1360,
+        360
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "dcfea7cc-1d64-5836-82eb-582352de921a",
+                    "leftValue": "={{ $json.route }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "emergency"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "emergency"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "113c81df-02ea-5f8c-b3d3-3199c997820f",
+                    "leftValue": "={{ $json.route }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "out_of_area"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "out_of_area"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "dc05f226-834f-59da-aec4-0d0df750e3a7",
+                    "leftValue": "={{ $json.route }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "booked"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "booked"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "dc8340d1-ebbc-56f4-9106-f8ae7e0ba808",
+                    "leftValue": "={{ $json.route }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "contact"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "contact"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "144bbe91-2433-5bef-b53c-e536fd6ca38a",
+                    "leftValue": "={{ $json.route }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "to_person"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "to_person"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "b26a061d-1cdd-5e56-baf0-07b9d284c625",
+                    "leftValue": "={{ $json.route }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "skip"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "skip"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "3370e5d5-a960-55f2-b420-59196e66052c",
+      "name": "Page on-call tech",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1620,
+        140
+      ],
+      "parameters": {
+        "resource": "call",
+        "operation": "make",
+        "from": "={{ $vars.TWILIO_NUMBER || '+16145550100' }}",
+        "to": "={{ $vars.ON_CALL_PHONE || '+16145550199' }}",
+        "message": "={{ $json.page }}"
+      },
+      "credentials": {
+        "twilioApi": {
+          "id": "YOUR_TWILIOAPI_CREDENTIAL_ID",
+          "name": "Twilio - main number"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "2d67004f-946a-51a6-a7c1-4845427eb86e",
+      "name": "Book the window",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        1620,
+        560
+      ],
+      "parameters": {
+        "resource": "event",
+        "operation": "create",
+        "calendar": {
+          "__rl": true,
+          "mode": "id",
+          "value": "jobs@example-home-services.com",
+          "cachedResultName": "Jobs (example)"
+        },
+        "start": "={{ $json.event.start }}",
+        "end": "={{ $json.event.end }}",
+        "additionalFields": {
+          "summary": "={{ $json.event.summary }}",
+          "location": "={{ $json.event.location }}",
+          "description": "={{ $json.event.description }}"
+        }
+      },
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "YOUR_GOOGLECALENDAROAUTH2API_CREDENTIAL_ID",
+          "name": "Google Calendar - jobs"
+        }
+      }
+    },
+    {
+      "id": "3ce3d1b6-db4f-568c-8083-9333e3dc27fc",
+      "name": "Send SMS reply",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1840,
+        360
+      ],
+      "parameters": {
+        "resource": "sms",
+        "operation": "send",
+        "from": "={{ $vars.TWILIO_NUMBER || '+16145550100' }}",
+        "to": "={{ $('Lead rules').first().json.phone }}",
+        "toWhatsapp": false,
+        "message": "={{ $('Lead rules').first().json.sms }}"
+      },
+      "credentials": {
+        "twilioApi": {
+          "id": "YOUR_TWILIOAPI_CREDENTIAL_ID",
+          "name": "Twilio - main number"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "82600251-ca0a-597b-855c-ae49d9d0e607",
+      "name": "Has email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2060,
+        360
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9bf6937e-fc06-5e80-b27d-357ef99cde3c",
+              "leftValue": "={{ !!$('Lead rules').first().json.email }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "510fe934-9cd2-5cb5-b14c-338913a5b6a6",
+      "name": "Email: booking link",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2280,
+        260
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $('Lead rules').first().json.row.email }}",
+        "subject": "={{ $('Lead rules').first().json.email.subject }}",
+        "emailType": "text",
+        "message": "={{ $('Lead rules').first().json.email.body }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_GMAILOAUTH2_CREDENTIAL_ID",
+          "name": "Gmail - office@"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "id": "fb6ef303-0247-52c9-b288-915a2a7ac98b",
+      "name": "Save lead",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2500,
+        360
+      ],
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Leads desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads",
+          "cachedResultName": "Leads"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "lead_id": "={{ $('Lead rules').first().json.row.lead_id }}",
+            "created_at": "={{ $('Lead rules').first().json.row.created_at }}",
+            "source": "={{ $('Lead rules').first().json.row.source }}",
+            "name": "={{ $('Lead rules').first().json.row.name }}",
+            "phone": "={{ $('Lead rules').first().json.row.phone }}",
+            "email": "={{ $('Lead rules').first().json.row.email }}",
+            "zip": "={{ $('Lead rules').first().json.row.zip }}",
+            "address": "={{ $('Lead rules').first().json.row.address }}",
+            "service": "={{ $('Lead rules').first().json.row.service }}",
+            "issue": "={{ $('Lead rules').first().json.row.issue }}",
+            "urgency": "={{ $('Lead rules').first().json.row.urgency }}",
+            "status": "={{ $('Lead rules').first().json.row.status }}",
+            "owner": "={{ $('Lead rules').first().json.row.owner }}",
+            "first_reply_at": "={{ $('Lead rules').first().json.row.first_reply_at }}",
+            "response_sec": "={{ $('Lead rules').first().json.row.response_sec }}",
+            "touches": "={{ $('Lead rules').first().json.row.touches }}",
+            "last_touch_at": "={{ $('Lead rules').first().json.row.last_touch_at }}",
+            "replied_at": "={{ $('Lead rules').first().json.row.replied_at }}",
+            "booked_for": "={{ $('Lead rules').first().json.row.booked_for }}",
+            "completed_at": "={{ $('Lead rules').first().json.row.completed_at }}",
+            "lost_reason": "={{ $('Lead rules').first().json.row.lost_reason }}"
+          },
+          "matchingColumns": [
+            "lead_id"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "99d623dd-a1d3-5b81-8fbc-70e76284cab1",
+      "name": "Slack: lead to dispatch",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        2720,
+        360
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#dispatch",
+          "cachedResultName": "#dispatch"
+        },
+        "text": "={{ $('Lead rules').first().json.slack }}",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - dispatch"
+        }
+      }
+    },
+    {
+      "id": "1051f4e5-c65e-5bb9-850f-3d25124aa36a",
+      "name": "Voice AI asks: free windows?",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        980
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "voice-check-availability",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "PLACEHOLDER_WEBHOOK_ID_4",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b7221db1-f2c1-5c8a-b0af-984d36f91d8d",
+      "name": "Booked jobs, next 5 days",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        220,
+        980
+      ],
+      "parameters": {
+        "resource": "event",
+        "operation": "getAll",
+        "calendar": {
+          "__rl": true,
+          "mode": "id",
+          "value": "jobs@example-home-services.com",
+          "cachedResultName": "Jobs (example)"
+        },
+        "returnAll": true,
+        "timeMin": "={{ $now.toISO() }}",
+        "timeMax": "={{ $now.plus({ days: 5 }).toISO() }}",
+        "options": {
+          "singleEvents": true
+        }
+      },
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "YOUR_GOOGLECALENDAROAUTH2API_CREDENTIAL_ID",
+          "name": "Google Calendar - jobs"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "301b2bd9-2865-5521-898a-744b8f954e0d",
+      "name": "Pick 2 free windows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        980
+      ],
+      "parameters": {
+        "jsCode": "// Retell calls this during the call (tool \"check_availability\"). 6 techs: a 2-hour window is free while fewer than 6 jobs overlap it.\nconst TZ = 'America/New_York';\nconst TECHS = 6;\nconst WINDOWS = [[8, 10], [10, 12], [13, 15], [15, 17]];\nconst LEAD_TIME = { hours: 2 };            // never offer a window that starts in less than 2 hours\nconst jobs = $input.all().map(i => i.json).filter(e => e.start && e.start.dateTime);\nconst now = $now.setZone(TZ);\nconst out = [];\nfor (let d = 0; d < 5 && out.length < 2; d++) {\n  const day = now.plus({ days: d }).startOf('day');\n  if (day.weekday === 7) continue;         // closed on Sunday\n  for (const [a, b] of WINDOWS) {\n    const s = day.set({ hour: a }), e = day.set({ hour: b });\n    if (s < now.plus(LEAD_TIME)) continue;\n    const busy = jobs.filter(j => DateTime.fromISO(j.start.dateTime) < e && DateTime.fromISO(j.end.dateTime) > s).length;\n    if (busy < TECHS) out.push({ start: s.toISO(), end: e.toISO(), label: `${s.toFormat('cccc, LLL d')}, ${s.toFormat('h a')} to ${e.toFormat('h a')}` });\n    if (out.length === 2) break;\n  }\n}\nreturn [{ json: { windows: out, say: out.length ? 'I can offer ' + out.map(w => w.label).join(', or ') + '.' : 'No free window in the next few days, a person will call back.' } }];"
+      }
+    },
+    {
+      "id": "29e4310d-826e-5f4c-8ecc-d4d0c267174b",
+      "name": "Answer the voice AI",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        980
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "c8b19c91-7e58-57ce-a93f-45570a170086",
+      "name": "Every 10 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        1260
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "0161693c-6c35-5f3e-8fbf-d72563821910",
+      "name": "Leads waiting for an answer",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        220,
+        1260
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Leads desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads",
+          "cachedResultName": "Leads"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "status",
+              "lookupValue": "contacted"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "ec00c25f-f341-5a16-8d1a-5638f1632b0b",
+      "name": "Which touch is due",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        1260
+      ],
+      "parameters": {
+        "jsCode": "// Every 10 minutes. Only leads that got the first reply and went quiet. A reply, a booking or owner = human stops it.\nconst COMPANY = 'Example Home Services';\nconst OFFICE = '(614) 555-0100';\nconst TZ = 'America/New_York';\nconst BOOK_URL = 'https://schedule.example-home-services.com/';\nconst QUIET = { from: 20, to: 8 };                       // no texts 8 pm - 8 am local time\nconst STEPS = [{ after: { hours: 1 }, channel: 'sms' }, { after: { days: 1 }, channel: 'email' }, { after: { days: 3 }, channel: 'sms' }];\nconst CLOSE_AFTER = { days: 5 };                         // no answer 5 days after the first reply -> lost\nconst now = $now.setZone(TZ);\nconst quiet = now.hour >= QUIET.from || now.hour < QUIET.to;\nconst out = [];\nfor (const r of $input.all().map(i => i.json)) {\n  if (r.status !== 'contacted' || r.owner === 'human') continue;\n  const n = Number(r.touches || 0);\n  const base = DateTime.fromISO(r.first_reply_at || r.created_at);\n  if (n >= STEPS.length) {\n    if (now >= base.plus(CLOSE_AFTER))\n      out.push({ json: { channel: 'close', update: { lead_id: r.lead_id, status: 'lost', lost_reason: 'no reply after 3 follow-ups' } } });\n    continue;\n  }\n  if (now < base.plus(STEPS[n].after)) continue;\n  const channel = STEPS[n].channel === 'email' && !r.email ? 'sms' : STEPS[n].channel;\n  if (channel === 'sms' && quiet) continue;              // waits for the morning\n  const first = String(r.name || '').split(' ')[0];\n  const hi = first ? `Hi ${first}` : 'Hi';\n  const svc = String(r.service || '').toLowerCase();\n  const link = `${BOOK_URL}?lead=${r.lead_id}`;\n  let text = '', subject = '', body = '';\n  if (n === 0) text = `${hi}, just checking you got the booking link: ${link} If you'd rather talk, reply with a good time and we'll call. - ${COMPANY}`;\n  if (n === 1 && channel === 'email') {\n    subject = `Still need help with your ${svc || 'repair'}?`;\n    body = `${hi},\\n\\nWe didn't want your request to slip through. If the problem is still there, you can grab a time here: ${link}\\n\\n` +\n      `If you already sorted it out, no need to reply. We'll send one more short note and then stop.\\n\\n${COMPANY}\\n${OFFICE}`;\n  }\n  if (n === 1 && channel === 'sms') text = `${hi}, ${COMPANY} here again. Still need help${svc ? ' with your ' + svc : ''}? Grab a time: ${link} or reply and we'll call you.`;\n  if (n === 2) text = `${hi}, last note from ${COMPANY}: if you still need a hand, book here ${link} or reply anytime. We won't text again about this request. Reply STOP to opt out.`;\n  out.push({ json: { channel, to: channel === 'sms' ? r.phone : r.email, text, subject, body,\n    update: { lead_id: r.lead_id, touches: n + 1, last_touch_at: now.toUTC().toISO() } } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "2be5c28f-0f7a-546a-82e9-0f4e126147e3",
+      "name": "SMS, email or close?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        660,
+        1260
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "387ab63e-0431-5da3-a5b6-edd83086d4fd",
+                    "leftValue": "={{ $json.channel }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "sms"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "sms"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "641eabba-034a-5caf-8c90-50c6073f2af7",
+                    "leftValue": "={{ $json.channel }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "email"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "email"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "d661c7ad-c533-582e-a7a4-43bc23b192f3",
+                    "leftValue": "={{ $json.channel }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "close"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "close"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "fa26059f-22d9-5b4f-830c-11527e15a95e",
+      "name": "Follow-up SMS",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        900,
+        1140
+      ],
+      "parameters": {
+        "resource": "sms",
+        "operation": "send",
+        "from": "={{ $vars.TWILIO_NUMBER || '+16145550100' }}",
+        "to": "={{ $json.to }}",
+        "toWhatsapp": false,
+        "message": "={{ $json.text }}"
+      },
+      "credentials": {
+        "twilioApi": {
+          "id": "YOUR_TWILIOAPI_CREDENTIAL_ID",
+          "name": "Twilio - main number"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "a6a1869c-5a90-5cc0-b507-79fda4a3f8fe",
+      "name": "Follow-up email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        1320
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_GMAILOAUTH2_CREDENTIAL_ID",
+          "name": "Gmail - office@"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "id": "5f732fed-b768-539a-b6f0-46dd4cba2c34",
+      "name": "Row after touch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        1260
+      ],
+      "parameters": {
+        "jsCode": "// Same item that was sent (or closed) -> the fields to write back to the Leads row.\nreturn { json: $('Which touch is due').item.json.update };",
+        "mode": "runOnceForEachItem"
+      }
+    },
+    {
+      "id": "97476f09-2479-5b28-8b02-ab33493437bd",
+      "name": "Mark touch sent",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1340,
+        1260
+      ],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Leads desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads",
+          "cachedResultName": "Leads"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "lead_id"
+          ],
+          "schema": []
+        },
+        "options": {
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "890a3c58-e74c-566b-b454-a79300940eae",
+      "name": "Customer texts back (Twilio)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        1620,
+        980
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "sms-in",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "PLACEHOLDER_WEBHOOK_ID_5"
+    },
+    {
+      "id": "e347a788-2361-5653-9a3f-7d5fbb787c52",
+      "name": "Lead by reply phone",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1840,
+        980
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Leads desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads",
+          "cachedResultName": "Leads"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "phone",
+              "lookupValue": "={{ $json.body.From }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "e7668ebb-0fd4-5a78-a6ad-34fdbfd251f7",
+      "name": "Reply rules",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2060,
+        980
+      ],
+      "parameters": {
+        "jsCode": "// Customer texted back. Stop every automatic message and hand the lead to a person. STOP words = opt-out.\nconst b = $('Customer texts back (Twilio)').first().json.body || {};\nconst text = String(b.Body || '').trim();\nconst lead = $input.all().map(i => i.json).filter(r => r.lead_id)\n  .sort((a, c) => String(c.created_at).localeCompare(String(a.created_at)))[0];\nconst stop = /^(stop|stopall|unsubscribe|cancel|end|quit)$/i.test(text);\nif (!lead) return [{ json: { known: false, slack: `:speech_balloon: Text from unknown number ${b.From}: \"${text}\"` } }];\nconst status = stop ? 'opted_out' : (['new', 'contacted'].includes(lead.status) ? 'replied' : lead.status);\nconst who = lead.name || lead.phone;\nconst slack = stop\n  ? `:no_entry: ${who} replied STOP. No more texts to this number.`\n  : `:speech_balloon: ${who} (${lead.source}) replied: \"${text}\"\\nAutomation stopped for this lead - it's yours now. Phone ${lead.phone}.`;\nreturn [{ json: { known: true, lead_id: lead.lead_id, status, owner: 'human', replied_at: $now.toUTC().toISO(), slack } }];"
+      }
+    },
+    {
+      "id": "cfa901d6-1f8e-5c02-8c27-ccdeea4fe4d9",
+      "name": "Known lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2280,
+        980
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "1bbad3a6-0dcb-59fa-b4ef-d364f2546e25",
+              "leftValue": "={{ $json.known }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "11b07840-5bc2-575b-933f-3da4135e3969",
+      "name": "Update lead (reply)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2500,
+        900
+      ],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Leads desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads",
+          "cachedResultName": "Leads"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "lead_id"
+          ],
+          "schema": []
+        },
+        "options": {
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "be15edad-2c3c-5548-9fa7-949bd1ad3e7c",
+      "name": "Slack: customer replied",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        2720,
+        980
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#dispatch",
+          "cachedResultName": "#dispatch"
+        },
+        "text": "={{ $('Reply rules').first().json.slack }}",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - dispatch"
+        }
+      }
+    },
+    {
+      "id": "a4adffee-69e5-5790-b957-6a6f7fe19d53",
+      "name": "Job booked / done (booking tool)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        1620,
+        1200
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "job-status",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "PLACEHOLDER_WEBHOOK_ID_6"
+    },
+    {
+      "id": "52ee3051-d826-570d-ba62-27a12c807ede",
+      "name": "Map job status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1840,
+        1200
+      ],
+      "parameters": {
+        "jsCode": "// Webhook from the booking page / job tool (Jobber, Housecall Pro, a booking form...). lead_id travels in the booking link.\nconst b = $input.first().json.body || {};\nconst ev = String(b.event || '').toLowerCase();\nconst map = { booked: 'booked', rescheduled: 'booked', completed: 'completed', cancelled: 'lost', no_show: 'lost' };\nif (!b.lead_id || !map[ev]) return [];\nconst row = { lead_id: b.lead_id, status: map[ev] };\nif (b.start) row.booked_for = b.start;\nif (ev === 'completed') row.completed_at = $now.toUTC().toISO();\nif (ev === 'cancelled') row.lost_reason = 'cancelled the booking';\nif (ev === 'no_show') row.lost_reason = 'nobody home';\nreturn [{ json: row }];"
+      }
+    },
+    {
+      "id": "b108c728-6c4f-55cf-a789-bdded6db57f6",
+      "name": "Update lead (job)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2060,
+        1200
+      ],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Leads desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads",
+          "cachedResultName": "Leads"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "lead_id"
+          ],
+          "schema": []
+        },
+        "options": {
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "afff5fcc-a2ca-5d85-adae-fe24bad4a9d8",
+      "name": "Every Monday 8:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        1620,
+        1420
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "c543c350-287b-56f4-af41-81799d5ba913",
+      "name": "All leads",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1840,
+        1420
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Leads desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads",
+          "cachedResultName": "Leads"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "c8a90c7f-2ee8-589e-9a63-d9ae84c7ff88",
+      "name": "Where leads drop off",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2060,
+        1420
+      ],
+      "parameters": {
+        "jsCode": "// Weekly: where do leads drop off, per source. Stages: lead -> answered within 60 s -> booked -> job done.\nconst DAYS = 7;\nconst TZ = 'America/New_York';\nconst now = $now.setZone(TZ);\nconst since = now.minus({ days: DAYS });\nconst rows = $input.all().map(i => i.json).filter(r => r.lead_id && DateTime.fromISO(r.created_at) >= since);\nconst booked = r => ['booked', 'completed'].includes(r.status) || (r.booked_for && r.status !== 'lost');\nconst by = {};\nfor (const r of rows) {\n  const s = by[r.source] = by[r.source] || { source: r.source, leads: 0, answered: 0, booked: 0, done: 0, waiting: 0, outside: 0, lost: {} };\n  s.leads++;\n  if (r.response_sec !== '' && r.response_sec !== undefined && Number(r.response_sec) <= 60) s.answered++;\n  if (booked(r)) s.booked++;\n  if (r.status === 'completed') s.done++;\n  if (r.status === 'contacted' || r.status === 'replied') s.waiting++;\n  if (r.status === 'out_of_area') s.outside++;\n  if (r.lost_reason) s.lost[r.lost_reason] = (s.lost[r.lost_reason] || 0) + 1;\n}\nconst list = Object.values(by).sort((a, b) => b.leads - a.leads);\nconst tot = list.reduce((t, s) => ({ leads: t.leads + s.leads, answered: t.answered + s.answered, booked: t.booked + s.booked,\n  done: t.done + s.done, waiting: t.waiting + s.waiting, outside: t.outside + s.outside }),\n  { leads: 0, answered: 0, booked: 0, done: 0, waiting: 0, outside: 0 });\n// biggest drop: the stage where most leads stop, out-of-area and still-in-follow-up not counted as lost\nconst drops = [];\nfor (const s of list) {\n  drops.push({ source: s.source, stage: 'not answered within 60 s', n: s.leads - s.answered });\n  drops.push({ source: s.source, stage: 'answered, never booked', n: s.answered - s.booked - s.waiting - s.outside });\n  drops.push({ source: s.source, stage: 'booked, job not done', n: s.booked - s.done });\n}\nconst ORDER = ['answered, never booked', 'not answered within 60 s', 'booked, job not done'];\nconst top = drops.filter(d => d.n > 0).sort((a, b) => b.n - a.n || ORDER.indexOf(a.stage) - ORDER.indexOf(b.stage)).slice(0, 3);\nconst reasons = {};\nfor (const s of list) for (const [k, v] of Object.entries(s.lost)) reasons[k] = (reasons[k] || 0) + v;\nconst pad = (v, n) => String(v).padEnd(n);\nconst lines = list.map(s => pad(s.source, 13) + pad(s.leads, 7) + pad(s.answered, 10) + pad(s.booked, 8) + s.done);\nconst period = `${since.toFormat('LLL d')} - ${now.minus({ days: 1 }).toFormat('LLL d')}`;\nconst slack = `*Where leads drop off* · ${period}\\n` + '```' + pad('Source', 13) + pad('Leads', 7) + pad('<60 s', 10) + pad('Booked', 8) + 'Done\\n' +\n  lines.join('\\n') + '\\n' + pad('Total', 13) + pad(tot.leads, 7) + pad(tot.answered, 10) + pad(tot.booked, 8) + tot.done + '```\\n' +\n  (top.length ? `Where they stop: ${top.map(d => `*${d.source}* ${d.n} ${d.stage}`).join(' · ')}\\n` : 'No drop worth a look this week.\\n') +\n  `Still in follow-up: ${tot.waiting} · outside area: ${tot.outside}` +\n  (Object.keys(reasons).length ? ` · lost: ${Object.entries(reasons).map(([k, v]) => `${v} ${k}`).join(', ')}` : '');\nconst td = v => `<td style=\"padding:4px 10px;border-bottom:1px solid #ddd\">${v}</td>`;\nconst html = `<p>Leads ${period}: where they drop off.</p><table style=\"border-collapse:collapse;font:14px Arial\">` +\n  `<tr>${['Source', 'Leads', 'Answered < 60 s', 'Booked', 'Job done'].map(td).join('')}</tr>` +\n  list.map(s => `<tr>${[s.source, s.leads, s.answered, s.booked, s.done].map(td).join('')}</tr>`).join('') +\n  `<tr>${['<b>Total</b>', tot.leads, tot.answered, tot.booked, tot.done].map(td).join('')}</tr></table>` +\n  `<p>${top.length ? 'Where they stop: ' + top.map(d => `<b>${d.source}</b> ${d.n} ${d.stage}`).join('; ') + '.' : ''} Still in follow-up: ${tot.waiting}. Outside area: ${tot.outside}.</p>`;\nreturn [{ json: { period, list, total: tot, drops: top, reasons, slack, html } }];"
+      }
+    },
+    {
+      "id": "8b43fda6-6fef-56f9-86a1-0eced7f2e038",
+      "name": "Slack: weekly report",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        2280,
+        1420
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#owner",
+          "cachedResultName": "#owner"
+        },
+        "text": "={{ $json.slack }}",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - dispatch"
+        }
+      }
+    },
+    {
+      "id": "64483ddc-2b9c-54a6-a750-3187ec2e186f",
+      "name": "Email report to owner",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2500,
+        1420
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "owner@example-home-services.com",
+        "subject": "=Where leads drop off - {{ $json.period }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_GMAILOAUTH2_CREDENTIAL_ID",
+          "name": "Gmail - office@"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "id": "20a533ee-ec34-5333-ad87-bc50e7a36426",
+      "name": "1 - Every way a lead comes in",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        40
+      ],
+      "parameters": {
+        "content": "## 1 - Every way a lead comes in\nMissed call (Twilio call status), website form, Angi and Google LSA leads, and calls answered by the voice AI (Retell). Claude reads the call transcript: problem, urgency, address, the window the caller accepted.",
+        "width": 900,
+        "height": 820
+      }
+    },
+    {
+      "id": "212eb45f-5fff-5b60-986b-8be274552326",
+      "name": "2 - Answer within a minute",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        880,
+        40
+      ],
+      "parameters": {
+        "content": "## 2 - Answer within a minute\nOne set of rules: outside the service area -> polite no. Emergency (burst pipe, gas smell, no heat) -> on-call tech gets a call, customer gets what to do now. Voice AI booked a window -> calendar + confirmation. Otherwise SMS (+ email) with a booking link. Every lead saved, dispatch sees it in Slack and can take over.",
+        "width": 2020,
+        "height": 820
+      }
+    },
+    {
+      "id": "2f16d620-e741-5b65-98cf-5169b6a1705f",
+      "name": "3 - Voice AI offers 2 real windows",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        900
+      ],
+      "parameters": {
+        "content": "## 3 - Voice AI offers 2 real windows\nDuring the call Retell asks n8n: jobs in the calendar, 6 techs, 2-hour windows -> the first 2 free ones.",
+        "width": 900,
+        "height": 220
+      }
+    },
+    {
+      "id": "8b65d6ca-057a-5633-b384-395e01c95e19",
+      "name": "4 - Follow up until they answer",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        1140
+      ],
+      "parameters": {
+        "content": "## 4 - Follow up until they answer\n+1 h SMS, +1 day email (SMS if no email), +3 days last SMS, then closed as lost. No texts 8 pm - 8 am. Stops on any reply, booking, STOP or when a person sets owner = human.",
+        "width": 1580,
+        "height": 340
+      }
+    },
+    {
+      "id": "2c804841-e35a-57cc-ad64-ec6ff56b30d7",
+      "name": "5 - Reply or booking -> a person takes it",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1580,
+        840
+      ],
+      "parameters": {
+        "content": "## 5 - Reply or booking -> a person takes it\nCustomer texts back -> automation stops, dispatch gets the message. STOP -> opted out for good. Booking page / job tool reports booked, done, cancelled.",
+        "width": 1320,
+        "height": 500
+      }
+    },
+    {
+      "id": "0a94ffbf-2b58-56f7-bd8b-d332b0639a12",
+      "name": "6 - Weekly: where leads drop off",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1580,
+        1360
+      ],
+      "parameters": {
+        "content": "## 6 - Weekly: where leads drop off\nPer source: leads -> answered in 60 s -> booked -> job done, and the biggest drop.",
+        "width": 1320,
+        "height": 200
+      }
+    }
+  ],
+  "connections": {
+    "Missed call (Twilio)": {
+      "main": [
+        [
+          {
+            "node": "Normalize missed call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize missed call": {
+      "main": [
+        [
+          {
+            "node": "Find lead by phone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New lead (web / Angi / LSA)": {
+      "main": [
+        [
+          {
+            "node": "Normalize web lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize web lead": {
+      "main": [
+        [
+          {
+            "node": "Find lead by phone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Voice call ended (Retell)": {
+      "main": [
+        [
+          {
+            "node": "Call analyzed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read call transcript": {
+      "main": [
+        [
+          {
+            "node": "Normalize voice lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize voice lead": {
+      "main": [
+        [
+          {
+            "node": "Find lead by phone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find lead by phone": {
+      "main": [
+        [
+          {
+            "node": "Lead rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead rules": {
+      "main": [
+        [
+          {
+            "node": "Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Page on-call tech": {
+      "main": [
+        [
+          {
+            "node": "Send SMS reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Book the window": {
+      "main": [
+        [
+          {
+            "node": "Send SMS reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send SMS reply": {
+      "main": [
+        [
+          {
+            "node": "Has email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email: booking link": {
+      "main": [
+        [
+          {
+            "node": "Save lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save lead": {
+      "main": [
+        [
+          {
+            "node": "Slack: lead to dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Voice AI asks: free windows?": {
+      "main": [
+        [
+          {
+            "node": "Booked jobs, next 5 days",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Booked jobs, next 5 days": {
+      "main": [
+        [
+          {
+            "node": "Pick 2 free windows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick 2 free windows": {
+      "main": [
+        [
+          {
+            "node": "Answer the voice AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 10 minutes": {
+      "main": [
+        [
+          {
+            "node": "Leads waiting for an answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leads waiting for an answer": {
+      "main": [
+        [
+          {
+            "node": "Which touch is due",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Which touch is due": {
+      "main": [
+        [
+          {
+            "node": "SMS, email or close?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Follow-up SMS": {
+      "main": [
+        [
+          {
+            "node": "Row after touch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Follow-up email": {
+      "main": [
+        [
+          {
+            "node": "Row after touch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Row after touch": {
+      "main": [
+        [
+          {
+            "node": "Mark touch sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer texts back (Twilio)": {
+      "main": [
+        [
+          {
+            "node": "Lead by reply phone",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead by reply phone": {
+      "main": [
+        [
+          {
+            "node": "Reply rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply rules": {
+      "main": [
+        [
+          {
+            "node": "Known lead?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update lead (reply)": {
+      "main": [
+        [
+          {
+            "node": "Slack: customer replied",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Job booked / done (booking tool)": {
+      "main": [
+        [
+          {
+            "node": "Map job status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Map job status": {
+      "main": [
+        [
+          {
+            "node": "Update lead (job)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every Monday 8:00": {
+      "main": [
+        [
+          {
+            "node": "All leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "All leads": {
+      "main": [
+        [
+          {
+            "node": "Where leads drop off",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Where leads drop off": {
+      "main": [
+        [
+          {
+            "node": "Slack: weekly report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack: weekly report": {
+      "main": [
+        [
+          {
+            "node": "Email report to owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call analyzed?": {
+      "main": [
+        [
+          {
+            "node": "Read call transcript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route": {
+      "main": [
+        [
+          {
+            "node": "Page on-call tech",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send SMS reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Book the window",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send SMS reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has email?": {
+      "main": [
+        [
+          {
+            "node": "Email: booking link",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SMS, email or close?": {
+      "main": [
+        [
+          {
+            "node": "Follow-up SMS",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Follow-up email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Row after touch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Known lead?": {
+      "main": [
+        [
+          {
+            "node": "Update lead (reply)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Slack: customer replied",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Read call transcript",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/New_York"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [],
+  "active": false
+}

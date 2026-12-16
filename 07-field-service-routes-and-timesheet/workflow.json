@@ -1,0 +1,2012 @@
+{
+  "name": "Field service routes: plan overnight, re-plan by the day, timesheet (demo, example data)",
+  "nodes": [
+    {
+      "id": "cf023d2c-67fb-5f7e-9eed-3fd2004f7f51",
+      "name": "Every evening 19:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        170
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 19 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "4682c568-86b5-5f78-a5cc-916e6b589262",
+      "name": "Jobs for tomorrow",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        220,
+        170
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Dispatch (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Jobs",
+          "cachedResultName": "Jobs"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "date",
+              "lookupValue": "={{ $now.plus({ days: 1 }).toISODate() }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets - dispatch"
+        }
+      }
+    },
+    {
+      "id": "d22c8bb5-6623-5385-a5a6-90db78ebf3a8",
+      "name": "Technicians",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        440,
+        170
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Dispatch (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Technicians",
+          "cachedResultName": "Technicians"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets - dispatch"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "86e176ea-04dc-597f-a201-46df74bdc81a",
+      "name": "Routes API key set?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        170
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "fa7a5f25-4f01-53bc-b5ff-7140fdd1e4af",
+              "leftValue": "={{ $vars.GOOGLE_ROUTES_KEY || '' }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "8a5fef3c-a890-52bf-8d93-cc65b9ecd9aa",
+      "name": "Routes request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Google Routes computeRouteMatrix: origins = technician starts + jobs, destinations = jobs (max 625 elements per call).\nconst jobs = $('Jobs for tomorrow').all().map(i => i.json).filter(j => j.job_id);\nconst techs = $('Technicians').all().map(i => i.json).filter(t => t.tech_id);\nconst wp = (lat, lon) => ({ waypoint: { location: { latLng: { latitude: Number(lat), longitude: Number(lon) } } } });\nconst originKeys = [...techs.map(t => 'start:' + t.tech_id), ...jobs.map(j => String(j.job_id))];\nconst origins = [...techs.map(t => wp(t.start_lat, t.start_lon)), ...jobs.map(j => wp(j.lat, j.lon))];\nconst destKeys = jobs.map(j => String(j.job_id));\nconst tomorrow8 = $now.plus({ days: 1 }).set({ hour: 8, minute: 0 }).toUTC().toISO();\nreturn [{ json: { originKeys, destKeys, body: { origins, destinations: jobs.map(j => wp(j.lat, j.lon)),\n  travelMode: 'DRIVE', routingPreference: 'TRAFFIC_AWARE', departureTime: tomorrow8 } } }];"
+      }
+    },
+    {
+      "id": "66b32b8d-eac1-51e9-9fad-3f2634243001",
+      "name": "Google Routes matrix",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://routes.googleapis.com/distanceMatrix/v2:computeRouteMatrix",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Goog-Api-Key",
+              "value": "={{ $vars.GOOGLE_ROUTES_KEY }}"
+            },
+            {
+              "name": "X-Goog-FieldMask",
+              "value": "originIndex,destinationIndex,duration,condition"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {}
+      },
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "id": "eaaf697c-2110-54ea-adbd-23bba233c81a",
+      "name": "Matrix from Routes API",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Routes API answer (one element per origin/destination pair, duration like \"754s\") -> minutes keyed by job / start id.\nconst req = $('Routes request').first().json;\nconst out = {};\nfor (const it of $input.all()) {\n  const e = it.json;\n  if (e.condition && e.condition !== 'ROUTE_EXISTS') continue;\n  const a = req.originKeys[e.originIndex], b = req.destKeys[e.destinationIndex];\n  out[a] = out[a] || {};\n  out[a][b] = Math.round(parseInt(String(e.duration || '0').replace('s', ''), 10) / 60) + 3;   // + parking\n}\nreturn [{ json: { matrixMinutes: out, source: 'Google Routes API' } }];"
+      }
+    },
+    {
+      "id": "73300beb-491e-52ba-8f35-987a27fb6956",
+      "name": "Assign and order (greedy + 2-opt)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        170
+      ],
+      "parameters": {
+        "jsCode": "// ---- route_core: shared by the n8n Code nodes \"Assign and order\" and \"Re-plan remaining stops\" ----\n// Plain functions, no imports: n8n Code nodes cannot require local files, so build_n8n.py pastes this text in.\n// Times are minutes from midnight. A job window is the window the client agreed to for ARRIVAL.\nconst CFG = { balanceMinPerJob: 8, speedKmh: 30, roadFactor: 1.35, parkMin: 3, smsWindowMin: 60, geofenceM: 200 };\n\nconst hm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(Math.round(m % 60)).padStart(2, '0');\nconst toMin = s => { if (typeof s === 'number') return s; const [h, mm] = String(s).trim().split(':'); return Number(h) * 60 + Number(mm || 0); };\nconst list = s => String(s || '').split(/[,;]/).map(x => x.trim().toLowerCase()).filter(Boolean);\n\nfunction haversineM(a, b) {\n  const R = 6371000, r = Math.PI / 180;\n  const dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;\n  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;\n  return 2 * R * Math.asin(Math.sqrt(h));\n}\n\n// Demo / fallback travel time: straight line x road factor at an average city speed, plus parking.\n// In production the matrix comes from Google Routes computeRouteMatrix (or OpenRouteService) and replaces this.\nfunction estimateMinutes(a, b) {\n  if (a.lat === b.lat && a.lon === b.lon) return 0;\n  const km = haversineM(a, b) / 1000 * CFG.roadFactor;\n  return Math.round(km / CFG.speedKmh * 60 + CFG.parkMin);\n}\n\nfunction normalizeJobs(rows) {\n  return rows.filter(r => r.job_id && String(r.status || '').toLowerCase() !== 'cancelled').map(r => ({\n    id: String(r.job_id), client: r.client, phone: r.phone, address: r.address, task: r.task || '',\n    lat: Number(r.lat), lon: Number(r.lon), winStart: toMin(r.window_from), winEnd: toMin(r.window_to),\n    dur: Number(r.duration_min), task_type: r.task_type || r.task || '', skill: String(r.skill).trim().toLowerCase(),\n    urgent: ['yes', 'true', '1', 'urgent'].includes(String(r.urgent).toLowerCase()) }));\n}\nfunction normalizeTechs(rows) {\n  return rows.filter(r => r.tech_id).map(r => ({\n    id: String(r.tech_id), name: r.name, phone: r.phone, skills: list(r.skills),\n    start: { label: r.start_label, lat: Number(r.start_lat), lon: Number(r.start_lon) },\n    shiftStart: toMin(r.shift_from), shiftEnd: toMin(r.shift_to) }));\n}\n\n// matrix[key][key] in minutes; key = job id or \"start:<tech id>\"\nfunction buildMatrix(techs, jobs, apiMinutes) {\n  const pts = {};\n  techs.forEach(t => { pts['start:' + t.id] = t.start; });\n  jobs.forEach(j => { pts[j.id] = j; });\n  const keys = Object.keys(pts), M = {};\n  for (const a of keys) { M[a] = {}; for (const b of keys)\n    M[a][b] = (apiMinutes && apiMinutes[a] && apiMinutes[a][b] != null) ? apiMinutes[a][b] : estimateMinutes(pts[a], pts[b]); }\n  return M;\n}\n// add one point (live phone position, new urgent job) to an existing matrix\nfunction extendMatrix(M, key, pt, others) {\n  M[key] = M[key] || {};\n  for (const [k, p] of Object.entries(others)) { const m = estimateMinutes(pt, p); M[key][k] = m; M[k] = M[k] || {}; M[k][key] = m; }\n  M[key][key] = 0;\n}\n\n// Walk a route from (fromKey, fromTime). Returns per-stop times, drive total, and whether every window and the shift hold.\nfunction evalRoute(tech, order, jobsById, M, fromKey, fromTime) {\n  let t = fromTime, at = fromKey, drive = 0, ok = true, late = 0;\n  const stops = [];\n  for (const id of order) {\n    const j = jobsById[id];\n    const leg = M[at][id];\n    const arrive = t + leg;\n    const start = Math.max(arrive, j.winStart);\n    if (arrive > j.winEnd) { ok = false; late += arrive - j.winEnd; }\n    const end = start + j.dur;\n    stops.push({ id, leg, arrive, start, end, lateBy: Math.max(0, arrive - j.winEnd) });\n    drive += leg; t = end; at = id;\n  }\n  if (t > tech.shiftEnd) { ok = false; late += t - tech.shiftEnd; }\n  return { ok, drive, late, stops, endTime: t };\n}\n\nconst canDo = (tech, job) => tech.skills.includes(job.skill);\n\n// Cheapest feasible insertion of one job into one tech's route.\nfunction bestInsertion(tech, route, job, jobsById, M, fromKey, fromTime) {\n  const base = evalRoute(tech, route, jobsById, M, fromKey, fromTime);\n  let best = null;\n  for (let p = 0; p <= route.length; p++) {\n    const r = route.slice(0, p).concat([job.id], route.slice(p));\n    const e = evalRoute(tech, r, jobsById, M, fromKey, fromTime);\n    if (!e.ok) continue;\n    const delta = e.drive - base.drive;\n    if (!best || delta < best.delta) best = { route: r, delta, eval: e };\n  }\n  return best;\n}\n\n// 2-opt inside one route: reverse a segment if it keeps all windows and cuts drive time.\nfunction twoOpt(tech, route, jobsById, M, fromKey, fromTime) {\n  let cur = route.slice(), curE = evalRoute(tech, cur, jobsById, M, fromKey, fromTime), improved = true, passes = 0;\n  while (improved && passes++ < 50) {\n    improved = false;\n    for (let i = 0; i < cur.length - 1; i++) for (let k = i + 1; k < cur.length; k++) {\n      const r = cur.slice(0, i).concat(cur.slice(i, k + 1).reverse(), cur.slice(k + 1));\n      const e = evalRoute(tech, r, jobsById, M, fromKey, fromTime);\n      if (e.ok && e.drive < curE.drive) { cur = r; curE = e; improved = true; }\n    }\n  }\n  return cur;\n}\n\n// Night plan: greedy cheapest insertion (urgent first, then tightest window) with a light workload balance, then 2-opt per route.\nfunction planDay(techs, jobs, M) {\n  const byId = Object.fromEntries(jobs.map(j => [j.id, j]));\n  const routes = Object.fromEntries(techs.map(t => [t.id, []]));\n  const order = jobs.slice().sort((a, b) => (b.urgent - a.urgent) || (a.winEnd - b.winEnd) || (b.dur - a.dur));\n  const unassigned = [];\n  for (const j of order) {\n    let best = null;\n    for (const t of techs) {\n      if (!canDo(t, j)) continue;\n      const ins = bestInsertion(t, routes[t.id], j, byId, M, 'start:' + t.id, t.shiftStart);\n      if (!ins) continue;\n      // drive time added + a small charge per job the tech already has, so one tech does not take the whole day\n      const cost = ins.delta + CFG.balanceMinPerJob * routes[t.id].length;\n      if (!best || cost < best.cost) best = { ...ins, cost, tech: t.id };\n    }\n    if (best) routes[best.tech] = best.route; else unassigned.push(j.id);\n  }\n  for (const t of techs) routes[t.id] = twoOpt(t, routes[t.id], byId, M, 'start:' + t.id, t.shiftStart);\n  return { routes, unassigned, ...summarize(techs, routes, byId, M) };\n}\n\n// Baseline for comparison: what a busy dispatcher does by hand - each job to the qualified tech with the fewest jobs,\n// visited in order of the client window (sheet order on ties). Lateness is allowed and counted.\nfunction planNaive(techs, jobs, M) {\n  const byId = Object.fromEntries(jobs.map(j => [j.id, j]));\n  const routes = Object.fromEntries(techs.map(t => [t.id, []]));\n  for (const j of jobs) {\n    const cands = techs.filter(t => canDo(t, j)).sort((a, b) => routes[a.id].length - routes[b.id].length);\n    if (cands.length) routes[cands[0].id].push(j.id);\n  }\n  for (const t of techs) routes[t.id].sort((a, b) => byId[a].winStart - byId[b].winStart || byId[a].winEnd - byId[b].winEnd);\n  return { routes, unassigned: [], ...summarize(techs, routes, byId, M) };\n}\n\nfunction summarize(techs, routes, byId, M) {\n  let drive = 0, lateStops = 0, lateMin = 0;\n  const perTech = {};\n  for (const t of techs) {\n    const e = evalRoute(t, routes[t.id], byId, M, 'start:' + t.id, t.shiftStart);\n    perTech[t.id] = e; drive += e.drive;\n    e.stops.forEach(s => { if (s.lateBy > 0) { lateStops++; lateMin += s.lateBy; } });\n  }\n  return { totalDrive: drive, lateStops, lateMin, perTech };\n}\n\n// Window we promise the client by SMS: service start rounded down to the half hour, one hour long.\nfunction smsWindow(startMin) { const a = Math.floor(startMin / 30) * 30; return [a, a + CFG.smsWindowMin]; }\n\nfunction mapsLink(start, stops) {\n  const enc = p => encodeURIComponent(p.address || p.label || `${p.lat},${p.lon}`);\n  if (!stops.length) return null;\n  const dest = stops[stops.length - 1];\n  const way = stops.slice(0, -1).map(enc).join('%7C');\n  return `https://www.google.com/maps/dir/?api=1&origin=${start.lat},${start.lon}&destination=${enc(dest)}` +\n    (way ? `&waypoints=${way}` : '') + '&travelmode=driving';\n}\n\n// ---- Day re-plan ----\n// state.techs[id] = { at: key, free: minute the tech is free there, done: [...], pending: [ids in order], busyWith: id|null }\n// Built from the plan plus check-ins (Arrived / Done) - fact, not plan.\nfunction stateFromCheckins(techs, plan, jobsById, checkins, M, now) {\n  const st = {};\n  for (const t of techs) {\n    const route = plan.routes[t.id] || [];\n    const evs = checkins.filter(c => c.tech_id === t.id);\n    const done = route.filter(id => evs.some(c => c.job_id === id && c.event === 'done'));\n    const arrivedOpen = route.find(id => !done.includes(id) && evs.some(c => c.job_id === id && c.event === 'arrived'));\n    let at = 'start:' + t.id, free = Math.max(t.shiftStart, now);\n    if (done.length) {\n      const last = done[done.length - 1];\n      at = last; free = Math.max(now, toMin(evs.find(c => c.job_id === last && c.event === 'done').time));\n    }\n    let busyWith = null;\n    if (arrivedOpen) {\n      const a = toMin(evs.find(c => c.job_id === arrivedOpen && c.event === 'arrived').time);\n      busyWith = arrivedOpen; at = arrivedOpen; free = Math.max(now, a + jobsById[arrivedOpen].dur);\n    }\n    st[t.id] = { at, free, done, busyWith, pending: route.filter(id => !done.includes(id) && id !== arrivedOpen) };\n  }\n  return st;\n}\n\n// event: { type: 'delay', tech_id, minutes } | { type: 'cancel', job_id } | { type: 'new_job', job } ; now in minutes\n// opts.allowMoves=false -> keep every job with its technician (the version used when the dispatcher says Keep)\nfunction replan(techs, plan, jobsById, checkins, M, event, now, promised, opts) {\n  const allowMoves = !opts || opts.allowMoves !== false;\n  const tById = Object.fromEntries(techs.map(t => [t.id, t]));\n  const st = stateFromCheckins(techs, plan, jobsById, checkins, M, now);\n  const changes = [], moves = [];\n  if (event.type === 'delay') { st[event.tech_id].free += Number(event.minutes); changes.push(`${tById[event.tech_id].name}: +${event.minutes} min at current job`); }\n  if (event.type === 'cancel') for (const s of Object.values(st)) {\n    if (s.pending.includes(event.job_id)) { s.pending = s.pending.filter(x => x !== event.job_id); changes.push(`${event.job_id} cancelled by the client`); }\n  }\n  const evalT = id => evalRoute(tById[id], st[id].pending, jobsById, M, st[id].at, st[id].free);\n\n  if (event.type === 'new_job') {\n    const j = event.job; jobsById[j.id] = j;\n    let best = null;\n    for (const t of techs) if (canDo(t, j)) {\n      const ins = bestInsertion(t, st[t.id].pending, j, jobsById, M, st[t.id].at, st[t.id].free);\n      if (ins && (!best || ins.delta < best.delta)) best = { ...ins, tech: t.id };\n    }\n    if (best) { st[best.tech].pending = best.route; changes.push(`${j.id} (urgent) added to ${tById[best.tech].name}`); }\n    else changes.push(`${j.id} (urgent) does not fit anyone today - dispatcher decides`);\n  }\n\n  // 1) try to fix each tech inside his own route (reorder); 2) move late stops to another tech (needs dispatcher OK)\n  for (const t of techs) {\n    let e = evalT(t.id);\n    if (e.ok) continue;\n    const r2 = twoOpt(t, st[t.id].pending, jobsById, M, st[t.id].at, st[t.id].free);\n    const e2 = evalRoute(t, r2, jobsById, M, st[t.id].at, st[t.id].free);\n    if (e2.ok || e2.late < e.late) { st[t.id].pending = r2; e = e2; }\n    let guard = 0;\n    while (!e.ok && allowMoves && guard++ < 5) {\n      const lateStop = e.stops.find(s => s.lateBy > 0) || e.stops[e.stops.length - 1];\n      const j = jobsById[lateStop.id];\n      let best = null;\n      for (const o of techs) if (o.id !== t.id && canDo(o, j)) {\n        const ins = bestInsertion(o, st[o.id].pending, j, jobsById, M, st[o.id].at, st[o.id].free);\n        if (ins && (!best || ins.delta < best.delta)) best = { ...ins, tech: o.id };\n      }\n      if (!best) { changes.push(`${j.id} will be late by ${lateStop.lateBy} min and nobody free can take it - call the client`); break; }\n      st[t.id].pending = st[t.id].pending.filter(x => x !== j.id);\n      st[best.tech].pending = best.route;\n      moves.push({ job_id: j.id, from: t.id, to: best.tech, addedDrive: best.delta, lateBy: lateStop.lateBy });\n      changes.push(`${j.id} moved ${tById[t.id].name} -> ${tById[best.tech].name} (would be ${lateStop.lateBy} min late)`);\n      e = evalT(t.id);\n    }\n    if (!e.ok && !allowMoves) e.stops.filter(s => s.lateBy > 0).forEach(s => changes.push(`${s.id} stays with ${t.name}, ${s.lateBy} min after the client window`));\n  }\n\n  // new ETAs and who must get an SMS: new start outside the window we already promised\n  const etas = {}, sms = [];\n  for (const t of techs) {\n    const e = evalT(t.id);\n    for (const s of e.stops) {\n      etas[s.id] = { tech: t.id, start: s.start, arrive: s.arrive };\n      const p = promised[s.id];\n      const w = smsWindow(s.start);\n      const outside = !p || s.start < p[0] || s.start > p[1] || s.lateBy > 0;   // late for the client's own window -> tell them too\n      const moved = moves.some(m => m.job_id === s.id);\n      if (outside || moved) sms.push({ job_id: s.id, phone: jobsById[s.id].phone, client: jobsById[s.id].client,\n        old: p ? hm(p[0]) + '-' + hm(p[1]) : null, window: hm(w[0]) + '-' + hm(w[1]), tech: t.id });\n    }\n  }\n  const routes = Object.fromEntries(techs.map(t => [t.id, st[t.id].pending]));\n  return { state: st, routes, moves, changes, etas, sms };\n}\n\n// Check-in from the technician's phone: distance to the job address, flag if outside the geofence.\nfunction checkGeofence(job, lat, lon) {\n  const d = Math.round(haversineM(job, { lat: Number(lat), lon: Number(lon) }));\n  return { distance_m: d, inside: d <= CFG.geofenceM };\n}\n\n// Timesheet row from the Arrived / Done pair. travel_min = drive time of the leg (matrix / Routes API),\n// gap_min = fact between the previous Done (or shift start) and this Arrived: drive + waiting + breaks.\nfunction timesheetRow(tech, job, arrived, done, travelMin, prevDoneOrShiftStart, flag) {\n  const a = toMin(arrived), d = toMin(done);\n  return { tech_id: tech.id, tech: tech.name, job_id: job.id, task: job.task, task_type: job.task_type || job.task,\n    planned_min: job.dur, arrived: hm(a), left: hm(d), onsite_min: d - a, travel_min: travelMin,\n    gap_min: Math.max(0, a - toMin(prevDoneOrShiftStart)), flag: flag || '' };\n}\n\n// Weekly summary: hours per tech (pay) and plan vs actual duration per task type.\nfunction weeklySummary(rows) {\n  const per = {}, byTask = {};\n  for (const r of rows) {\n    const p = per[r.tech] = per[r.tech] || { tech: r.tech, jobs: 0, onsite: 0, travel: 0, flags: 0 };\n    p.jobs++; p.onsite += Number(r.onsite_min); p.travel += Number(r.travel_min); p.flags += r.flag ? 1 : 0;\n    const k = r.task_type || r.task;\n    const b = byTask[k] = byTask[k] || { task: k, n: 0, plan: 0, fact: 0 };\n    b.n++; b.plan += Number(r.planned_min); b.fact += Number(r.onsite_min);\n  }\n  const hours = Object.values(per).map(p => ({ ...p, onsite_h: +(p.onsite / 60).toFixed(1), travel_h: +(p.travel / 60).toFixed(1),\n    paid_h: +((p.onsite + p.travel) / 60).toFixed(1) }));\n  const tasks = Object.values(byTask).map(b => ({ task: b.task, jobs: b.n, plan_avg: Math.round(b.plan / b.n),\n    fact_avg: Math.round(b.fact / b.n), diff_pct: Math.round((b.fact - b.plan) / b.plan * 100) }))\n    .sort((a, b) => Math.abs(b.diff_pct) - Math.abs(a.diff_pct));\n  return { hours, tasks };\n}\n// ---- end route_core ----\n\n// ---- node: assign jobs to technicians and order the stops ----\nconst jobs = normalizeJobs($('Jobs for tomorrow').all().map(i => i.json));\nconst techs = normalizeTechs($('Technicians').all().map(i => i.json));\nconst api = $input.first().json.matrixMinutes || null;           // null -> estimate from coordinates (demo)\nconst M = buildMatrix(techs, jobs, api);\nconst plan = planDay(techs, jobs, M);\nconst byId = Object.fromEntries(jobs.map(j => [j.id, j]));\nconst date = $now.plus({ days: 1 }).toISODate();\nconst stops = [], perTech = [];\nfor (const t of techs) {\n  const e = plan.perTech[t.id];\n  e.stops.forEach((s, i) => {\n    const j = byId[s.id], w = smsWindow(s.start);\n    stops.push({ date, job_id: j.id, tech_id: t.id, seq: i + 1, eta: hm(s.start), window_sms: hm(w[0]) + '-' + hm(w[1]),\n      leg_min: s.leg, lat: j.lat, lon: j.lon, task_type: j.task_type, duration_min: j.dur, status: 'planned', version: 'night' });\n  });\n  perTech.push({ tech_id: t.id, name: t.name, phone: t.phone, drive_min: e.drive,\n    link: mapsLink(t.start, e.stops.map(s => byId[s.id])),\n    list: e.stops.map(s => `${hm(s.start)} ${byId[s.id].address} - ${byId[s.id].task}`) });\n}\nreturn [{ json: { date, matrixSource: api ? 'Google Routes API' : 'estimate from coordinates', totalDrive: plan.totalDrive,\n  unassigned: plan.unassigned, stops, perTech, clients: stops.map(s => ({ ...s, client: byId[s.job_id].client,\n  phone: byId[s.job_id].phone, task: byId[s.job_id].task, tech: techs.find(t => t.id === s.tech_id).name })) } }];"
+      }
+    },
+    {
+      "id": "9c844228-ca3d-5d32-8cbb-33e842fe9b69",
+      "name": "Plan rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.stops.map(s => ({ json: s }));"
+      }
+    },
+    {
+      "id": "306d1bf0-f630-526a-8ce4-5ac89cef8856",
+      "name": "Save plan",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1980,
+        0
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Dispatch (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Plan",
+          "cachedResultName": "Plan"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets - dispatch"
+        }
+      }
+    },
+    {
+      "id": "29d82e2a-62e2-58e9-9542-cd8082488a9f",
+      "name": "Route SMS per technician",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        170
+      ],
+      "parameters": {
+        "jsCode": "// One SMS per technician: the Google Maps route and the list. The tap link opens today's stops with Arrived / Done buttons.\nconst base = $vars.N8N_PUBLIC_URL || 'https://n8n.example.com';\nconst techs = Object.fromEntries($('Technicians').all().map(i => [i.json.tech_id, i.json]));\nreturn $('Assign and order (greedy + 2-opt)').first().json.perTech.filter(t => t.link).map(t => ({ json: {\n  to: t.phone,\n  text: `Tomorrow, ${t.list.length} stops:\\n${t.list.join('\\n')}\\nRoute: ${t.link}\\n` +\n        `Arrived / Done: ${base}/webhook/tap?tech=${t.tech_id}&k=${techs[t.tech_id].token}`,\n} }));"
+      }
+    },
+    {
+      "id": "aa65a6eb-4e71-5b0b-9796-1d4f3bac3969",
+      "name": "SMS route to technician",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        170
+      ],
+      "parameters": {
+        "operation": "send",
+        "from": "={{ $vars.TWILIO_FROM || '+15550100' }}",
+        "to": "={{ $json.to }}",
+        "message": "={{ $json.text }}",
+        "options": {}
+      },
+      "credentials": {
+        "twilioApi": {
+          "id": "YOUR_TWILIOAPI_CREDENTIAL_ID",
+          "name": "Twilio (placeholder)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "id": "374c08e7-fa6c-51e4-93f3-3276c7896b7d",
+      "name": "Window SMS per client",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        340
+      ],
+      "parameters": {
+        "jsCode": "// One SMS per client with the one-hour window. Nothing else in it: no prices, no links.\nconst company = $vars.COMPANY_NAME || 'Example Home Services';\nreturn $('Assign and order (greedy + 2-opt)').first().json.clients.map(c => ({ json: {\n  to: c.phone, job_id: c.job_id,\n  text: `${company}: ${c.tech} will arrive tomorrow between ${c.window_sms.replace('-', ' and ')} for \"${c.task}\". ` +\n        `Reply 1 to confirm, 2 if you need another time.`,\n} }));"
+      }
+    },
+    {
+      "id": "a38c7ac8-0546-56a5-b647-c71f18b2cc82",
+      "name": "SMS window to client",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        340
+      ],
+      "parameters": {
+        "operation": "send",
+        "from": "={{ $vars.TWILIO_FROM || '+15550100' }}",
+        "to": "={{ $json.to }}",
+        "message": "={{ $json.text }}",
+        "options": {}
+      },
+      "credentials": {
+        "twilioApi": {
+          "id": "YOUR_TWILIOAPI_CREDENTIAL_ID",
+          "name": "Twilio (placeholder)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "id": "85ca04b1-d5a4-5064-b85a-b4d4e45dc193",
+      "name": "Dispatcher: tomorrow's plan",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        2200,
+        170
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#dispatch",
+          "cachedResultName": "#dispatch"
+        },
+        "text": "=:calendar: Plan for {{ $('Assign and order (greedy + 2-opt)').first().json.date }}: {{ $('Assign and order (greedy + 2-opt)').first().json.stops.length }} jobs, {{ $('Assign and order (greedy + 2-opt)').first().json.totalDrive }} min driving in total ({{ $('Assign and order (greedy + 2-opt)').first().json.matrixSource }}). {{ $('Assign and order (greedy + 2-opt)').first().json.unassigned.length ? ':warning: Not placed: ' + $('Assign and order (greedy + 2-opt)').first().json.unassigned.join(', ') : 'Every job placed.' }}",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - dispatch"
+        }
+      }
+    },
+    {
+      "id": "be9f8e76-922c-5720-8acf-17cc561f27aa",
+      "name": "Tap link",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        612
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "tap",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "PLACEHOLDER_WEBHOOK_ID_1",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "80549fa9-5b54-59b5-9f26-bdeff12d24fd",
+      "name": "Tech for tap link",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        220,
+        612
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Dispatch (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Technicians",
+          "cachedResultName": "Technicians"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "tech_id",
+              "lookupValue": "={{ $json.query.tech }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets - dispatch"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "7a864d00-9d0b-5826-b794-39089bf229ef",
+      "name": "Today's stops",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        440,
+        612
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Dispatch (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Plan",
+          "cachedResultName": "Plan"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "date",
+              "lookupValue": "={{ $now.toISODate() }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets - dispatch"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "d9e32dbd-6b62-5a71-bca9-28d37e6d3d1b",
+      "name": "Tap page",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        612
+      ],
+      "parameters": {
+        "jsCode": "// Small page for the technician's phone: today's stops, one button per step. The button sends time + GPS position.\nconst q = $('Tap link').first().json.query || {};\nconst tech = $('Tech for tap link').first().json;\nif (!tech.tech_id || String(tech.token) !== String(q.k)) return [{ json: { html: '<h3>Link expired. Call the office.</h3>' } }];\nconst base = $vars.N8N_PUBLIC_URL || 'https://n8n.example.com';\nconst stops = $input.all().map(i => i.json).filter(s => s.tech_id === tech.tech_id).sort((a, b) => a.seq - b.seq);\nconst row = s => `<div class=\"s\"><b>${s.eta}</b> ${s.job_id}<br>\n  <button onclick=\"go('${s.job_id}','arrived',this)\">Arrived</button><button onclick=\"go('${s.job_id}','done',this)\">Done</button></div>`;\nconst html = `<!doctype html><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<style>body{font:17px system-ui;margin:16px}.s{padding:10px 0;border-bottom:1px solid #ddd}button{font-size:17px;margin:8px 8px 0 0;padding:10px 18px}</style>\n<h3>${tech.name}, today</h3>${stops.map(row).join('')}\n<script>\nfunction go(job, ev, b){ b.disabled = true; b.textContent = '...';\n  const send = (lat, lon, acc) => fetch('${base}/webhook/checkin', { method: 'POST', headers: { 'Content-Type': 'application/json' },\n    body: JSON.stringify({ tech: '${tech.tech_id}', k: '${q.k}', job, ev, lat, lon, acc }) })\n    .then(() => b.textContent = ev === 'arrived' ? 'Arrived ✓' : 'Done ✓');\n  navigator.geolocation.getCurrentPosition(p => send(p.coords.latitude, p.coords.longitude, p.coords.accuracy),\n    () => send(null, null, null), { enableHighAccuracy: true, timeout: 10000 });\n}\n</script>`;\nreturn [{ json: { html } }];"
+      }
+    },
+    {
+      "id": "57e75030-d0bc-5884-8441-940a5da1cd54",
+      "name": "Show page",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        612
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "8879fe5e-b64d-5471-89fb-7d6c081eda15",
+      "name": "Check-in from phone",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        850
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "checkin",
+        "options": {}
+      },
+      "webhookId": "PLACEHOLDER_WEBHOOK_ID_2"
+    },
+    {
+      "id": "9c32c170-ceab-5c05-b3f3-784007139e35",
+      "name": "Tech by id",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        220,
+        850
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Dispatch (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Technicians",
+          "cachedResultName": "Technicians"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "tech_id",
+              "lookupValue": "={{ $json.body.tech }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets - dispatch"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "d0c32659-c91a-5720-9bc6-dba6b25704c0",
+      "name": "Plan row of the job",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        440,
+        850
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Dispatch (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Plan",
+          "cachedResultName": "Plan"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "job_id",
+              "lookupValue": "={{ $('Check-in from phone').first().json.body.job }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets - dispatch"
+        }
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "id": "e247ff87-38fa-5588-af06-5277b0e6c1fc",
+      "name": "Check-ins of this tech today",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        660,
+        850
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Dispatch (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Check-ins",
+          "cachedResultName": "Check-ins"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "tech_id",
+              "lookupValue": "={{ $('Check-in from phone').first().json.body.tech }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets - dispatch"
+        }
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "id": "ee910e56-11eb-5433-9ad0-0e53d2d691fd",
+      "name": "Geofence and timesheet",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        850
+      ],
+      "parameters": {
+        "jsCode": "// Arrived / Done from the phone: token check, distance to the job address, flag outside 200 m, timesheet row on Done.\nconst GEOFENCE_M = 200;\nconst b = $('Check-in from phone').first().json.body || {};\nconst tech = $('Tech by id').first().json;\nconst stop = $('Plan row of the job').first().json;\nconst before = $('Check-ins of this tech today').all().map(i => i.json).filter(c => c.tech_id);\nif (!tech.tech_id || String(tech.token) !== String(b.k) || !stop.job_id) return [];\nconst R = 6371000, r = Math.PI / 180;\nconst dist = (a1, o1, a2, o2) => { const dl = (a2 - a1) * r, dn = (o2 - o1) * r;\n  const h = Math.sin(dl / 2) ** 2 + Math.cos(a1 * r) * Math.cos(a2 * r) * Math.sin(dn / 2) ** 2; return Math.round(2 * R * Math.asin(Math.sqrt(h))); };\nconst hasGps = b.lat != null && b.lon != null;\nconst d = hasGps ? dist(Number(stop.lat), Number(stop.lon), Number(b.lat), Number(b.lon)) : null;\nconst inside = hasGps && d <= GEOFENCE_M;\nconst now = $now.setZone($vars.TZ || 'America/Chicago');\nconst time = now.toFormat('HH:mm');\nconst checkin = { date: now.toISODate(), time, tech_id: tech.tech_id, job_id: stop.job_id, event: b.ev, lat: b.lat, lon: b.lon,\n  accuracy_m: b.acc, distance_m: d, inside };\nconst flag = !hasGps ? 'no GPS position' : (inside ? '' : `${d} m from the address`);\nlet timesheet = null;\nif (b.ev === 'done') {\n  const arr = before.find(c => c.job_id === stop.job_id && c.event === 'arrived');\n  const prevDone = before.filter(c => c.event === 'done' && c.job_id !== stop.job_id).map(c => c.time).sort().pop() || tech.shift_from;\n  const m = s => { const [h, mm] = String(s).split(':'); return Number(h) * 60 + Number(mm); };\n  const a = arr ? arr.time : time;\n  timesheet = { date: checkin.date, tech: tech.name, job_id: stop.job_id, task_type: stop.task_type || '', planned_min: Number(stop.duration_min || 0),\n    arrived: a, left: time, onsite_min: m(time) - m(a), travel_min: Number(stop.leg_min || 0), gap_min: Math.max(0, m(a) - m(prevDone)),\n    flag: flag || (arr && arr.inside === false ? 'arrived outside geofence' : '') };\n}\nreturn [{ json: { checkin, flag, isDone: b.ev === 'done', timesheet,\n  event: { type: 'checkin', tech_id: tech.tech_id, job_id: stop.job_id, ev: b.ev, time } } }];"
+      }
+    },
+    {
+      "id": "b2b22d16-7f1c-5071-a2fb-072785415ccb",
+      "name": "Check-in row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        850
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: $('Geofence and timesheet').first().json.checkin }];"
+      }
+    },
+    {
+      "id": "ad341754-373b-564b-8b5f-5e8a14a9b78b",
+      "name": "Log check-in",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1320,
+        850
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Dispatch (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Check-ins",
+          "cachedResultName": "Check-ins"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets - dispatch"
+        }
+      }
+    },
+    {
+      "id": "1857387d-3ada-52e0-a6e6-9614c834b3a0",
+      "name": "Outside 200 m?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        781
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c377c016-85ce-5f15-b5ab-9b51d674aca3",
+              "leftValue": "={{ $('Geofence and timesheet').first().json.flag }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "99d68004-6cc8-5075-9194-44fa9c264804",
+      "name": "Flag to dispatcher",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1760,
+        748
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#dispatch",
+          "cachedResultName": "#dispatch"
+        },
+        "text": "=:round_pushpin: {{ $('Geofence and timesheet').first().json.checkin.tech_id }} {{ $('Geofence and timesheet').first().json.checkin.event }} {{ $('Geofence and timesheet').first().json.checkin.job_id }}: {{ $('Geofence and timesheet').first().json.flag }}",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - dispatch"
+        }
+      }
+    },
+    {
+      "id": "db257915-62f4-5a79-aeb2-2b18204fd714",
+      "name": "Done?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        951
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "4f3b0baf-f59f-54cb-a90b-d0156c3f65ba",
+              "leftValue": "={{ $('Geofence and timesheet').first().json.isDone }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "98728d78-9431-5c17-ae72-499e4cd9c428",
+      "name": "Timesheet row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        951
+      ],
+      "parameters": {
+        "jsCode": "return [{ json: $('Geofence and timesheet').first().json.timesheet }];"
+      }
+    },
+    {
+      "id": "e96a94f8-6531-53aa-bfb5-2e1b8b9e0c7b",
+      "name": "Add to timesheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1980,
+        951
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Dispatch (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Timesheet",
+          "cachedResultName": "Timesheet"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets - dispatch"
+        }
+      }
+    },
+    {
+      "id": "1a57af98-d1a7-5fe1-95ee-9b68f65a4d5f",
+      "name": "Day event (form)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        1275
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "day-event",
+        "options": {}
+      },
+      "webhookId": "PLACEHOLDER_WEBHOOK_ID_3"
+    },
+    {
+      "id": "fe115540-db9b-5cf9-9421-ccf3fae4dfd7",
+      "name": "Event (common shape)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        1275
+      ],
+      "parameters": {
+        "jsCode": "// One shape for every day event. From the form: delay {tech_id, minutes} | cancel {job_id} | new_job {job row}.\nconst j = $input.first().json;\nif (j.event) return [{ json: j.event }];                                  // check-in: re-plan by fact\nconst b = j.body || {};\nconst ev = { type: b.type, tech_id: b.tech_id || null, job_id: b.job_id || null, minutes: Number(b.minutes || 0),\n  job: b.job || null, note: b.note || '' };\nif (!['delay', 'cancel', 'new_job'].includes(ev.type)) throw new Error('unknown event type: ' + b.type);\nreturn [{ json: ev }];"
+      }
+    },
+    {
+      "id": "f882526e-552d-59d4-af7f-db127d98ac14",
+      "name": "Plan for today",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        440,
+        1275
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Dispatch (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Plan",
+          "cachedResultName": "Plan"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "date",
+              "lookupValue": "={{ $now.toISODate() }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets - dispatch"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "7e586120-ad1b-5fbe-a64c-8a3c5b1aeac0",
+      "name": "Jobs for today",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        660,
+        1275
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Dispatch (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Jobs",
+          "cachedResultName": "Jobs"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "date",
+              "lookupValue": "={{ $now.toISODate() }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets - dispatch"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "fdb0dec5-febf-5d35-a1bf-89c8741951ca",
+      "name": "Technicians (day)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        880,
+        1275
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Dispatch (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Technicians",
+          "cachedResultName": "Technicians"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets - dispatch"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "bf56b7fc-9592-5e06-9f4d-02283f69bb16",
+      "name": "Check-ins today",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1100,
+        1275
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Dispatch (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Check-ins",
+          "cachedResultName": "Check-ins"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "date",
+              "lookupValue": "={{ $now.toISODate() }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets - dispatch"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "885ae72d-9a8b-5a51-a668-a486ba8fd95c",
+      "name": "Re-plan remaining stops",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        1275
+      ],
+      "parameters": {
+        "jsCode": "// ---- route_core: shared by the n8n Code nodes \"Assign and order\" and \"Re-plan remaining stops\" ----\n// Plain functions, no imports: n8n Code nodes cannot require local files, so build_n8n.py pastes this text in.\n// Times are minutes from midnight. A job window is the window the client agreed to for ARRIVAL.\nconst CFG = { balanceMinPerJob: 8, speedKmh: 30, roadFactor: 1.35, parkMin: 3, smsWindowMin: 60, geofenceM: 200 };\n\nconst hm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(Math.round(m % 60)).padStart(2, '0');\nconst toMin = s => { if (typeof s === 'number') return s; const [h, mm] = String(s).trim().split(':'); return Number(h) * 60 + Number(mm || 0); };\nconst list = s => String(s || '').split(/[,;]/).map(x => x.trim().toLowerCase()).filter(Boolean);\n\nfunction haversineM(a, b) {\n  const R = 6371000, r = Math.PI / 180;\n  const dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;\n  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;\n  return 2 * R * Math.asin(Math.sqrt(h));\n}\n\n// Demo / fallback travel time: straight line x road factor at an average city speed, plus parking.\n// In production the matrix comes from Google Routes computeRouteMatrix (or OpenRouteService) and replaces this.\nfunction estimateMinutes(a, b) {\n  if (a.lat === b.lat && a.lon === b.lon) return 0;\n  const km = haversineM(a, b) / 1000 * CFG.roadFactor;\n  return Math.round(km / CFG.speedKmh * 60 + CFG.parkMin);\n}\n\nfunction normalizeJobs(rows) {\n  return rows.filter(r => r.job_id && String(r.status || '').toLowerCase() !== 'cancelled').map(r => ({\n    id: String(r.job_id), client: r.client, phone: r.phone, address: r.address, task: r.task || '',\n    lat: Number(r.lat), lon: Number(r.lon), winStart: toMin(r.window_from), winEnd: toMin(r.window_to),\n    dur: Number(r.duration_min), task_type: r.task_type || r.task || '', skill: String(r.skill).trim().toLowerCase(),\n    urgent: ['yes', 'true', '1', 'urgent'].includes(String(r.urgent).toLowerCase()) }));\n}\nfunction normalizeTechs(rows) {\n  return rows.filter(r => r.tech_id).map(r => ({\n    id: String(r.tech_id), name: r.name, phone: r.phone, skills: list(r.skills),\n    start: { label: r.start_label, lat: Number(r.start_lat), lon: Number(r.start_lon) },\n    shiftStart: toMin(r.shift_from), shiftEnd: toMin(r.shift_to) }));\n}\n\n// matrix[key][key] in minutes; key = job id or \"start:<tech id>\"\nfunction buildMatrix(techs, jobs, apiMinutes) {\n  const pts = {};\n  techs.forEach(t => { pts['start:' + t.id] = t.start; });\n  jobs.forEach(j => { pts[j.id] = j; });\n  const keys = Object.keys(pts), M = {};\n  for (const a of keys) { M[a] = {}; for (const b of keys)\n    M[a][b] = (apiMinutes && apiMinutes[a] && apiMinutes[a][b] != null) ? apiMinutes[a][b] : estimateMinutes(pts[a], pts[b]); }\n  return M;\n}\n// add one point (live phone position, new urgent job) to an existing matrix\nfunction extendMatrix(M, key, pt, others) {\n  M[key] = M[key] || {};\n  for (const [k, p] of Object.entries(others)) { const m = estimateMinutes(pt, p); M[key][k] = m; M[k] = M[k] || {}; M[k][key] = m; }\n  M[key][key] = 0;\n}\n\n// Walk a route from (fromKey, fromTime). Returns per-stop times, drive total, and whether every window and the shift hold.\nfunction evalRoute(tech, order, jobsById, M, fromKey, fromTime) {\n  let t = fromTime, at = fromKey, drive = 0, ok = true, late = 0;\n  const stops = [];\n  for (const id of order) {\n    const j = jobsById[id];\n    const leg = M[at][id];\n    const arrive = t + leg;\n    const start = Math.max(arrive, j.winStart);\n    if (arrive > j.winEnd) { ok = false; late += arrive - j.winEnd; }\n    const end = start + j.dur;\n    stops.push({ id, leg, arrive, start, end, lateBy: Math.max(0, arrive - j.winEnd) });\n    drive += leg; t = end; at = id;\n  }\n  if (t > tech.shiftEnd) { ok = false; late += t - tech.shiftEnd; }\n  return { ok, drive, late, stops, endTime: t };\n}\n\nconst canDo = (tech, job) => tech.skills.includes(job.skill);\n\n// Cheapest feasible insertion of one job into one tech's route.\nfunction bestInsertion(tech, route, job, jobsById, M, fromKey, fromTime) {\n  const base = evalRoute(tech, route, jobsById, M, fromKey, fromTime);\n  let best = null;\n  for (let p = 0; p <= route.length; p++) {\n    const r = route.slice(0, p).concat([job.id], route.slice(p));\n    const e = evalRoute(tech, r, jobsById, M, fromKey, fromTime);\n    if (!e.ok) continue;\n    const delta = e.drive - base.drive;\n    if (!best || delta < best.delta) best = { route: r, delta, eval: e };\n  }\n  return best;\n}\n\n// 2-opt inside one route: reverse a segment if it keeps all windows and cuts drive time.\nfunction twoOpt(tech, route, jobsById, M, fromKey, fromTime) {\n  let cur = route.slice(), curE = evalRoute(tech, cur, jobsById, M, fromKey, fromTime), improved = true, passes = 0;\n  while (improved && passes++ < 50) {\n    improved = false;\n    for (let i = 0; i < cur.length - 1; i++) for (let k = i + 1; k < cur.length; k++) {\n      const r = cur.slice(0, i).concat(cur.slice(i, k + 1).reverse(), cur.slice(k + 1));\n      const e = evalRoute(tech, r, jobsById, M, fromKey, fromTime);\n      if (e.ok && e.drive < curE.drive) { cur = r; curE = e; improved = true; }\n    }\n  }\n  return cur;\n}\n\n// Night plan: greedy cheapest insertion (urgent first, then tightest window) with a light workload balance, then 2-opt per route.\nfunction planDay(techs, jobs, M) {\n  const byId = Object.fromEntries(jobs.map(j => [j.id, j]));\n  const routes = Object.fromEntries(techs.map(t => [t.id, []]));\n  const order = jobs.slice().sort((a, b) => (b.urgent - a.urgent) || (a.winEnd - b.winEnd) || (b.dur - a.dur));\n  const unassigned = [];\n  for (const j of order) {\n    let best = null;\n    for (const t of techs) {\n      if (!canDo(t, j)) continue;\n      const ins = bestInsertion(t, routes[t.id], j, byId, M, 'start:' + t.id, t.shiftStart);\n      if (!ins) continue;\n      // drive time added + a small charge per job the tech already has, so one tech does not take the whole day\n      const cost = ins.delta + CFG.balanceMinPerJob * routes[t.id].length;\n      if (!best || cost < best.cost) best = { ...ins, cost, tech: t.id };\n    }\n    if (best) routes[best.tech] = best.route; else unassigned.push(j.id);\n  }\n  for (const t of techs) routes[t.id] = twoOpt(t, routes[t.id], byId, M, 'start:' + t.id, t.shiftStart);\n  return { routes, unassigned, ...summarize(techs, routes, byId, M) };\n}\n\n// Baseline for comparison: what a busy dispatcher does by hand - each job to the qualified tech with the fewest jobs,\n// visited in order of the client window (sheet order on ties). Lateness is allowed and counted.\nfunction planNaive(techs, jobs, M) {\n  const byId = Object.fromEntries(jobs.map(j => [j.id, j]));\n  const routes = Object.fromEntries(techs.map(t => [t.id, []]));\n  for (const j of jobs) {\n    const cands = techs.filter(t => canDo(t, j)).sort((a, b) => routes[a.id].length - routes[b.id].length);\n    if (cands.length) routes[cands[0].id].push(j.id);\n  }\n  for (const t of techs) routes[t.id].sort((a, b) => byId[a].winStart - byId[b].winStart || byId[a].winEnd - byId[b].winEnd);\n  return { routes, unassigned: [], ...summarize(techs, routes, byId, M) };\n}\n\nfunction summarize(techs, routes, byId, M) {\n  let drive = 0, lateStops = 0, lateMin = 0;\n  const perTech = {};\n  for (const t of techs) {\n    const e = evalRoute(t, routes[t.id], byId, M, 'start:' + t.id, t.shiftStart);\n    perTech[t.id] = e; drive += e.drive;\n    e.stops.forEach(s => { if (s.lateBy > 0) { lateStops++; lateMin += s.lateBy; } });\n  }\n  return { totalDrive: drive, lateStops, lateMin, perTech };\n}\n\n// Window we promise the client by SMS: service start rounded down to the half hour, one hour long.\nfunction smsWindow(startMin) { const a = Math.floor(startMin / 30) * 30; return [a, a + CFG.smsWindowMin]; }\n\nfunction mapsLink(start, stops) {\n  const enc = p => encodeURIComponent(p.address || p.label || `${p.lat},${p.lon}`);\n  if (!stops.length) return null;\n  const dest = stops[stops.length - 1];\n  const way = stops.slice(0, -1).map(enc).join('%7C');\n  return `https://www.google.com/maps/dir/?api=1&origin=${start.lat},${start.lon}&destination=${enc(dest)}` +\n    (way ? `&waypoints=${way}` : '') + '&travelmode=driving';\n}\n\n// ---- Day re-plan ----\n// state.techs[id] = { at: key, free: minute the tech is free there, done: [...], pending: [ids in order], busyWith: id|null }\n// Built from the plan plus check-ins (Arrived / Done) - fact, not plan.\nfunction stateFromCheckins(techs, plan, jobsById, checkins, M, now) {\n  const st = {};\n  for (const t of techs) {\n    const route = plan.routes[t.id] || [];\n    const evs = checkins.filter(c => c.tech_id === t.id);\n    const done = route.filter(id => evs.some(c => c.job_id === id && c.event === 'done'));\n    const arrivedOpen = route.find(id => !done.includes(id) && evs.some(c => c.job_id === id && c.event === 'arrived'));\n    let at = 'start:' + t.id, free = Math.max(t.shiftStart, now);\n    if (done.length) {\n      const last = done[done.length - 1];\n      at = last; free = Math.max(now, toMin(evs.find(c => c.job_id === last && c.event === 'done').time));\n    }\n    let busyWith = null;\n    if (arrivedOpen) {\n      const a = toMin(evs.find(c => c.job_id === arrivedOpen && c.event === 'arrived').time);\n      busyWith = arrivedOpen; at = arrivedOpen; free = Math.max(now, a + jobsById[arrivedOpen].dur);\n    }\n    st[t.id] = { at, free, done, busyWith, pending: route.filter(id => !done.includes(id) && id !== arrivedOpen) };\n  }\n  return st;\n}\n\n// event: { type: 'delay', tech_id, minutes } | { type: 'cancel', job_id } | { type: 'new_job', job } ; now in minutes\n// opts.allowMoves=false -> keep every job with its technician (the version used when the dispatcher says Keep)\nfunction replan(techs, plan, jobsById, checkins, M, event, now, promised, opts) {\n  const allowMoves = !opts || opts.allowMoves !== false;\n  const tById = Object.fromEntries(techs.map(t => [t.id, t]));\n  const st = stateFromCheckins(techs, plan, jobsById, checkins, M, now);\n  const changes = [], moves = [];\n  if (event.type === 'delay') { st[event.tech_id].free += Number(event.minutes); changes.push(`${tById[event.tech_id].name}: +${event.minutes} min at current job`); }\n  if (event.type === 'cancel') for (const s of Object.values(st)) {\n    if (s.pending.includes(event.job_id)) { s.pending = s.pending.filter(x => x !== event.job_id); changes.push(`${event.job_id} cancelled by the client`); }\n  }\n  const evalT = id => evalRoute(tById[id], st[id].pending, jobsById, M, st[id].at, st[id].free);\n\n  if (event.type === 'new_job') {\n    const j = event.job; jobsById[j.id] = j;\n    let best = null;\n    for (const t of techs) if (canDo(t, j)) {\n      const ins = bestInsertion(t, st[t.id].pending, j, jobsById, M, st[t.id].at, st[t.id].free);\n      if (ins && (!best || ins.delta < best.delta)) best = { ...ins, tech: t.id };\n    }\n    if (best) { st[best.tech].pending = best.route; changes.push(`${j.id} (urgent) added to ${tById[best.tech].name}`); }\n    else changes.push(`${j.id} (urgent) does not fit anyone today - dispatcher decides`);\n  }\n\n  // 1) try to fix each tech inside his own route (reorder); 2) move late stops to another tech (needs dispatcher OK)\n  for (const t of techs) {\n    let e = evalT(t.id);\n    if (e.ok) continue;\n    const r2 = twoOpt(t, st[t.id].pending, jobsById, M, st[t.id].at, st[t.id].free);\n    const e2 = evalRoute(t, r2, jobsById, M, st[t.id].at, st[t.id].free);\n    if (e2.ok || e2.late < e.late) { st[t.id].pending = r2; e = e2; }\n    let guard = 0;\n    while (!e.ok && allowMoves && guard++ < 5) {\n      const lateStop = e.stops.find(s => s.lateBy > 0) || e.stops[e.stops.length - 1];\n      const j = jobsById[lateStop.id];\n      let best = null;\n      for (const o of techs) if (o.id !== t.id && canDo(o, j)) {\n        const ins = bestInsertion(o, st[o.id].pending, j, jobsById, M, st[o.id].at, st[o.id].free);\n        if (ins && (!best || ins.delta < best.delta)) best = { ...ins, tech: o.id };\n      }\n      if (!best) { changes.push(`${j.id} will be late by ${lateStop.lateBy} min and nobody free can take it - call the client`); break; }\n      st[t.id].pending = st[t.id].pending.filter(x => x !== j.id);\n      st[best.tech].pending = best.route;\n      moves.push({ job_id: j.id, from: t.id, to: best.tech, addedDrive: best.delta, lateBy: lateStop.lateBy });\n      changes.push(`${j.id} moved ${tById[t.id].name} -> ${tById[best.tech].name} (would be ${lateStop.lateBy} min late)`);\n      e = evalT(t.id);\n    }\n    if (!e.ok && !allowMoves) e.stops.filter(s => s.lateBy > 0).forEach(s => changes.push(`${s.id} stays with ${t.name}, ${s.lateBy} min after the client window`));\n  }\n\n  // new ETAs and who must get an SMS: new start outside the window we already promised\n  const etas = {}, sms = [];\n  for (const t of techs) {\n    const e = evalT(t.id);\n    for (const s of e.stops) {\n      etas[s.id] = { tech: t.id, start: s.start, arrive: s.arrive };\n      const p = promised[s.id];\n      const w = smsWindow(s.start);\n      const outside = !p || s.start < p[0] || s.start > p[1] || s.lateBy > 0;   // late for the client's own window -> tell them too\n      const moved = moves.some(m => m.job_id === s.id);\n      if (outside || moved) sms.push({ job_id: s.id, phone: jobsById[s.id].phone, client: jobsById[s.id].client,\n        old: p ? hm(p[0]) + '-' + hm(p[1]) : null, window: hm(w[0]) + '-' + hm(w[1]), tech: t.id });\n    }\n  }\n  const routes = Object.fromEntries(techs.map(t => [t.id, st[t.id].pending]));\n  return { state: st, routes, moves, changes, etas, sms };\n}\n\n// Check-in from the technician's phone: distance to the job address, flag if outside the geofence.\nfunction checkGeofence(job, lat, lon) {\n  const d = Math.round(haversineM(job, { lat: Number(lat), lon: Number(lon) }));\n  return { distance_m: d, inside: d <= CFG.geofenceM };\n}\n\n// Timesheet row from the Arrived / Done pair. travel_min = drive time of the leg (matrix / Routes API),\n// gap_min = fact between the previous Done (or shift start) and this Arrived: drive + waiting + breaks.\nfunction timesheetRow(tech, job, arrived, done, travelMin, prevDoneOrShiftStart, flag) {\n  const a = toMin(arrived), d = toMin(done);\n  return { tech_id: tech.id, tech: tech.name, job_id: job.id, task: job.task, task_type: job.task_type || job.task,\n    planned_min: job.dur, arrived: hm(a), left: hm(d), onsite_min: d - a, travel_min: travelMin,\n    gap_min: Math.max(0, a - toMin(prevDoneOrShiftStart)), flag: flag || '' };\n}\n\n// Weekly summary: hours per tech (pay) and plan vs actual duration per task type.\nfunction weeklySummary(rows) {\n  const per = {}, byTask = {};\n  for (const r of rows) {\n    const p = per[r.tech] = per[r.tech] || { tech: r.tech, jobs: 0, onsite: 0, travel: 0, flags: 0 };\n    p.jobs++; p.onsite += Number(r.onsite_min); p.travel += Number(r.travel_min); p.flags += r.flag ? 1 : 0;\n    const k = r.task_type || r.task;\n    const b = byTask[k] = byTask[k] || { task: k, n: 0, plan: 0, fact: 0 };\n    b.n++; b.plan += Number(r.planned_min); b.fact += Number(r.onsite_min);\n  }\n  const hours = Object.values(per).map(p => ({ ...p, onsite_h: +(p.onsite / 60).toFixed(1), travel_h: +(p.travel / 60).toFixed(1),\n    paid_h: +((p.onsite + p.travel) / 60).toFixed(1) }));\n  const tasks = Object.values(byTask).map(b => ({ task: b.task, jobs: b.n, plan_avg: Math.round(b.plan / b.n),\n    fact_avg: Math.round(b.fact / b.n), diff_pct: Math.round((b.fact - b.plan) / b.plan * 100) }))\n    .sort((a, b) => Math.abs(b.diff_pct) - Math.abs(a.diff_pct));\n  return { hours, tasks };\n}\n// ---- end route_core ----\n\n// ---- node: re-plan the remaining stops of today, by fact (check-ins), after an event ----\nconst ev = $('Event (common shape)').first().json;\nconst techs = normalizeTechs($('Technicians (day)').all().map(i => i.json));\nconst jobsRaw = $('Jobs for today').all().map(i => i.json);\nconst planRows = $('Plan for today').all().map(i => i.json).filter(r => r.job_id);\nconst checkins = $('Check-ins today').all().map(i => i.json).filter(c => c.job_id);\nlet jobs = normalizeJobs(jobsRaw);\nlet event = { ...ev };\nif (ev.type === 'new_job' && ev.job) { event.job = normalizeJobs([ev.job])[0]; }\nconst jobsById = Object.fromEntries(jobs.map(j => [j.id, j]));\nconst routes = {};\nfor (const t of techs) routes[t.id] = planRows.filter(r => r.tech_id === t.id).sort((a, b) => a.seq - b.seq).map(r => String(r.job_id))\n  .filter(id => jobsById[id]);\nconst promised = Object.fromEntries(planRows.map(r => [String(r.job_id), String(r.window_sms).split('-').map(toMin)]));\nconst pts = [...jobs, ...(event.job ? [event.job] : [])];\nconst M = buildMatrix(techs, pts, null);          // between re-plans the estimate is enough; a Routes API call can be added here\nconst now = toMin($now.setZone($vars.TZ || 'America/Chicago').toFormat('HH:mm'));\nconst withMoves = replan(techs, { routes }, { ...jobsById }, checkins, M, event, now, promised, { allowMoves: true });\nconst keep = replan(techs, { routes }, { ...jobsById }, checkins, M, event, now, promised, { allowMoves: false });\nconst names = Object.fromEntries(techs.map(t => [t.id, t.name]));\nconst rows = r => Object.entries(r.routes).flatMap(([tid, ids]) => ids.map((id, i) => {\n  const e = r.etas[id], w = smsWindow(e.start);\n  return { job_id: id, tech_id: tid, seq: i + 1, eta: hm(e.start), window_sms: hm(w[0]) + '-' + hm(w[1]), status: 'planned' };\n}));\nreturn [{ json: { event, now: hm(now), needsApproval: withMoves.moves.length > 0,\n  anything: withMoves.sms.length > 0 || withMoves.moves.length > 0 || withMoves.changes.length > 1,\n  moves: withMoves.moves.map(m => ({ ...m, fromName: names[m.from], toName: names[m.to] })),\n  changes: withMoves.changes, keepChanges: keep.changes,\n  versions: { move: { rows: rows(withMoves), sms: withMoves.sms }, keep: { rows: rows(keep), sms: keep.sms } },\n  names, clients: Object.fromEntries(jobs.map(j => [j.id, { client: j.client, phone: j.phone, task: j.task }])) } }];"
+      }
+    },
+    {
+      "id": "fb64b310-2388-5e4b-847c-417a2cffcac4",
+      "name": "Anything changed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        1275
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3668b19d-294f-5997-8af1-cf35a67da91b",
+              "leftValue": "={{ $json.anything }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "148128d6-9fef-5663-a19d-f49edd1764a4",
+      "name": "Move between technicians?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1760,
+        1275
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "be528959-c8c0-5bc9-887e-49bdd8cde2f1",
+              "leftValue": "={{ $json.needsApproval }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "443bd0ac-442f-594d-8060-51d4a20dfca8",
+      "name": "Dispatcher: Approve / Keep",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1980,
+        1224
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendAndWait",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#dispatch",
+          "cachedResultName": "#dispatch"
+        },
+        "message": "={{ ':arrows_counterclockwise: *Re-plan ' + $json.now + '*\\n' + $json.changes.map(c => '• ' + c).join('\\n') + '\\n\\n*Approve* = move as above, clients get the new time by SMS.\\n*Keep* = nobody moves: ' + ($json.keepChanges.slice(1).join('; ') || 'no change') }}",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double",
+            "approveLabel": "Approve",
+            "disapproveLabel": "Keep"
+          }
+        },
+        "options": {
+          "limitWaitTime": {
+            "values": {
+              "limitType": "afterTimeInterval",
+              "resumeAmount": 15,
+              "resumeUnit": "minutes"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - dispatch"
+        }
+      }
+    },
+    {
+      "id": "3e6781f6-ba9b-593d-87d6-6d3d5ff001de",
+      "name": "Choose version",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        1326
+      ],
+      "parameters": {
+        "jsCode": "// Approve (or no move needed) -> the version with the move; Keep -> everyone keeps their jobs.\nconst r = $('Re-plan remaining stops').first().json;\nconst ans = $input.first().json.data;\nconst useMove = !r.needsApproval || (ans && ans.approved === true);\nconst v = useMove ? r.versions.move : r.versions.keep;\nconst date = $now.toISODate();\nreturn v.rows.map(x => ({ json: { date, ...x, version: useMove ? 'move' : 'keep' } }));"
+      }
+    },
+    {
+      "id": "80db663f-879e-5304-a4dd-c057165d1c22",
+      "name": "Update plan",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2420,
+        1326
+      ],
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Dispatch (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Plan",
+          "cachedResultName": "Plan"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "job_id"
+          ],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets - dispatch"
+        }
+      }
+    },
+    {
+      "id": "9ef54528-840d-546c-9dbd-3c59d925e4fd",
+      "name": "SMS per affected client",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        1326
+      ],
+      "parameters": {
+        "jsCode": "// SMS only to clients whose time changed (or who get another technician).\nconst r = $('Re-plan remaining stops').first().json;\nconst version = $('Choose version').first().json.version;\nconst company = $vars.COMPANY_NAME || 'Example Home Services';\nreturn r.versions[version].sms.map(s => ({ json: { to: s.phone, job_id: s.job_id,\n  text: `${company}: update for \"${r.clients[s.job_id].task}\" today. New arrival window ${s.window}` +\n        (version === 'move' && r.moves.some(m => m.job_id === s.job_id) ? `, technician ${r.names[s.tech]}` : '') + '. Sorry for the change. Reply 2 if this time does not work.' } }));"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "ebc0e816-f4ef-5559-86af-8b2d146a9e94",
+      "name": "SMS new time to client",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        2860,
+        1326
+      ],
+      "parameters": {
+        "operation": "send",
+        "from": "={{ $vars.TWILIO_FROM || '+15550100' }}",
+        "to": "={{ $json.to }}",
+        "message": "={{ $json.text }}",
+        "options": {}
+      },
+      "credentials": {
+        "twilioApi": {
+          "id": "YOUR_TWILIOAPI_CREDENTIAL_ID",
+          "name": "Twilio (placeholder)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "id": "d8ea8a50-41a4-535a-ad99-1559b16c9c46",
+      "name": "Dispatcher: summary of changes",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        3080,
+        1326
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#dispatch",
+          "cachedResultName": "#dispatch"
+        },
+        "text": "={{ ':white_check_mark: Day plan updated (' + $('Re-plan remaining stops').first().json.now + ', ' + $('Choose version').first().json.version + '). ' + $('Re-plan remaining stops').first().json.changes.join('; ') + '. SMS sent: ' + $('Re-plan remaining stops').first().json.versions[$('Choose version').first().json.version].sms.length }}",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - dispatch"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "5d402b34-c002-5793-bfed-5780c183b468",
+      "name": "Monday 07:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        1683
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * 1"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "42cf09fa-3fe0-55be-9515-4b09579d5050",
+      "name": "Timesheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        220,
+        1683
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Dispatch (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Timesheet",
+          "cachedResultName": "Timesheet"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets - dispatch"
+        }
+      }
+    },
+    {
+      "id": "83edb3c7-562b-5ab1-88fb-4e7274f13eb2",
+      "name": "Hours and plan vs actual",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        1683
+      ],
+      "parameters": {
+        "jsCode": "// Hours per technician for pay (on site + driving, from check-ins) and plan vs actual duration per type of job.\nconst since = $now.minus({ days: 7 }).toISODate();\nconst rows = $input.all().map(i => i.json).filter(r => r.tech && String(r.date) >= since);\nconst per = {}, byTask = {};\nfor (const r of rows) {\n  const p = per[r.tech] = per[r.tech] || { tech: r.tech, jobs: 0, onsite: 0, travel: 0, flags: 0 };\n  p.jobs++; p.onsite += Number(r.onsite_min); p.travel += Number(r.travel_min); p.flags += r.flag ? 1 : 0;\n  const k = r.task_type || 'other';\n  const b = byTask[k] = byTask[k] || { n: 0, plan: 0, fact: 0 };\n  b.n++; b.plan += Number(r.planned_min); b.fact += Number(r.onsite_min);\n}\nconst h = m => (m / 60).toFixed(1);\nconst hours = Object.values(per).map(p => `• ${p.tech}: ${p.jobs} jobs, on site ${h(p.onsite)} h, driving ${h(p.travel)} h, total ${h(p.onsite + p.travel)} h` +\n  (p.flags ? `, ${p.flags} check-in flag(s)` : ''));\nconst tasks = Object.entries(byTask).map(([k, b]) => ({ k, plan: Math.round(b.plan / b.n), fact: Math.round(b.fact / b.n), n: b.n }))\n  .sort((a, b) => Math.abs(b.fact - b.plan) / b.plan - Math.abs(a.fact - a.plan) / a.plan)\n  .map(t => `• ${t.k}: plan ${t.plan} min, actual ${t.fact} min (jobs: ${t.n})`);\nreturn [{ json: { week: since, text: `*Week from ${since}*\\n*Hours (for pay)*\\n${hours.join('\\n')}\\n*Plan vs actual, minutes on site*\\n${tasks.join('\\n')}`,\n  rows: Object.values(per).map(p => ({ week: since, tech: p.tech, jobs: p.jobs, onsite_h: h(p.onsite), travel_h: h(p.travel), total_h: h(p.onsite + p.travel), flags: p.flags })) } }];"
+      }
+    },
+    {
+      "id": "fcd0a09c-48b5-5ac0-8664-bff6bc74944a",
+      "name": "Weekly hours to dispatcher",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        660,
+        1615
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#dispatch",
+          "cachedResultName": "#dispatch"
+        },
+        "text": "={{ $json.text }}",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - dispatch"
+        }
+      }
+    },
+    {
+      "id": "953e256a-3136-5afa-9f73-e3edac5c395a",
+      "name": "Weekly rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        1768
+      ],
+      "parameters": {
+        "jsCode": "return $input.first().json.rows.map(r => ({ json: r }));"
+      }
+    },
+    {
+      "id": "74ae7cc3-505e-5208-b78f-0d6ad82684a1",
+      "name": "Save weekly",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        880,
+        1768
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Dispatch (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Weekly",
+          "cachedResultName": "Weekly"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets - dispatch"
+        }
+      }
+    },
+    {
+      "id": "8b7c08bb-7724-52eb-84c2-0fb76c69ee75",
+      "name": "1 - Tonight: build tomorrow's routes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -66,
+        -127
+      ],
+      "parameters": {
+        "content": "## 1 - Tonight: build tomorrow's routes\nJobs and technicians from Google Sheets. Travel matrix from Google Routes (or OpenRouteService) when a key is set, otherwise an estimate from coordinates. Greedy insertion + 2-opt with client windows and skills. Each technician gets a Google Maps route and the list, each client an SMS with a one-hour window.",
+        "width": 2530,
+        "height": 586
+      }
+    },
+    {
+      "id": "99971082-1745-5d4a-94fa-814e128416fa",
+      "name": "2 - Arrived / Done = timesheet",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -66,
+        501
+      ],
+      "parameters": {
+        "content": "## 2 - Arrived / Done = timesheet\nOne tap on the phone link sends time + GPS. More than 200 m from the address -> flag to the dispatcher. Every Done writes a timesheet row: arrived, left, minutes on site, driving. Each check-in also re-plans by fact.",
+        "width": 2310,
+        "height": 603
+      }
+    },
+    {
+      "id": "68f48ce9-6a1f-5a13-8d4e-38f96c4015bb",
+      "name": "3 - During the day: re-plan what is left",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -66,
+        1156
+      ],
+      "parameters": {
+        "content": "## 3 - During the day: re-plan what is left\nDelay, cancellation or an urgent job -> remaining stops re-planned. A job that would be late moves to another technician only after the dispatcher presses Approve. SMS only to clients whose time changed, summary to the dispatcher.",
+        "width": 3410,
+        "height": 297
+      }
+    },
+    {
+      "id": "9b6ad5dc-f8ef-512d-852b-37598b8c5542",
+      "name": "4 - Monday: hours for pay, plan vs actual",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -66,
+        1521
+      ],
+      "parameters": {
+        "content": "## 4 - Monday: hours for pay, plan vs actual\nHours per technician from the timesheet and average minutes on site per type of job vs the plan.",
+        "width": 1254,
+        "height": 340
+      }
+    }
+  ],
+  "connections": {
+    "Every evening 19:00": {
+      "main": [
+        [
+          {
+            "node": "Jobs for tomorrow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Jobs for tomorrow": {
+      "main": [
+        [
+          {
+            "node": "Technicians",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Technicians": {
+      "main": [
+        [
+          {
+            "node": "Routes API key set?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Routes request": {
+      "main": [
+        [
+          {
+            "node": "Google Routes matrix",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Routes matrix": {
+      "main": [
+        [
+          {
+            "node": "Matrix from Routes API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Matrix from Routes API": {
+      "main": [
+        [
+          {
+            "node": "Assign and order (greedy + 2-opt)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assign and order (greedy + 2-opt)": {
+      "main": [
+        [
+          {
+            "node": "Plan rows",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Route SMS per technician",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Window SMS per client",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Dispatcher: tomorrow's plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan rows": {
+      "main": [
+        [
+          {
+            "node": "Save plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route SMS per technician": {
+      "main": [
+        [
+          {
+            "node": "SMS route to technician",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Window SMS per client": {
+      "main": [
+        [
+          {
+            "node": "SMS window to client",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tap link": {
+      "main": [
+        [
+          {
+            "node": "Tech for tap link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tech for tap link": {
+      "main": [
+        [
+          {
+            "node": "Today's stops",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Today's stops": {
+      "main": [
+        [
+          {
+            "node": "Tap page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tap page": {
+      "main": [
+        [
+          {
+            "node": "Show page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check-in from phone": {
+      "main": [
+        [
+          {
+            "node": "Tech by id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tech by id": {
+      "main": [
+        [
+          {
+            "node": "Plan row of the job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan row of the job": {
+      "main": [
+        [
+          {
+            "node": "Check-ins of this tech today",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check-ins of this tech today": {
+      "main": [
+        [
+          {
+            "node": "Geofence and timesheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Geofence and timesheet": {
+      "main": [
+        [
+          {
+            "node": "Check-in row",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Event (common shape)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check-in row": {
+      "main": [
+        [
+          {
+            "node": "Log check-in",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log check-in": {
+      "main": [
+        [
+          {
+            "node": "Outside 200 m?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Done?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Timesheet row": {
+      "main": [
+        [
+          {
+            "node": "Add to timesheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Day event (form)": {
+      "main": [
+        [
+          {
+            "node": "Event (common shape)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Event (common shape)": {
+      "main": [
+        [
+          {
+            "node": "Plan for today",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan for today": {
+      "main": [
+        [
+          {
+            "node": "Jobs for today",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Jobs for today": {
+      "main": [
+        [
+          {
+            "node": "Technicians (day)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Technicians (day)": {
+      "main": [
+        [
+          {
+            "node": "Check-ins today",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check-ins today": {
+      "main": [
+        [
+          {
+            "node": "Re-plan remaining stops",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Re-plan remaining stops": {
+      "main": [
+        [
+          {
+            "node": "Anything changed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dispatcher: Approve / Keep": {
+      "main": [
+        [
+          {
+            "node": "Choose version",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Choose version": {
+      "main": [
+        [
+          {
+            "node": "Update plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update plan": {
+      "main": [
+        [
+          {
+            "node": "SMS per affected client",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SMS per affected client": {
+      "main": [
+        [
+          {
+            "node": "SMS new time to client",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SMS new time to client": {
+      "main": [
+        [
+          {
+            "node": "Dispatcher: summary of changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday 07:00": {
+      "main": [
+        [
+          {
+            "node": "Timesheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Timesheet": {
+      "main": [
+        [
+          {
+            "node": "Hours and plan vs actual",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hours and plan vs actual": {
+      "main": [
+        [
+          {
+            "node": "Weekly hours to dispatcher",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Weekly rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly rows": {
+      "main": [
+        [
+          {
+            "node": "Save weekly",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Routes API key set?": {
+      "main": [
+        [
+          {
+            "node": "Routes request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Assign and order (greedy + 2-opt)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Outside 200 m?": {
+      "main": [
+        [
+          {
+            "node": "Flag to dispatcher",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Done?": {
+      "main": [
+        [
+          {
+            "node": "Timesheet row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything changed?": {
+      "main": [
+        [
+          {
+            "node": "Move between technicians?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move between technicians?": {
+      "main": [
+        [
+          {
+            "node": "Dispatcher: Approve / Keep",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Choose version",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Chicago"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [],
+  "active": false
+}

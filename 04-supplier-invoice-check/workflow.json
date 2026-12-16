@@ -1,0 +1,951 @@
+{
+  "name": "Supplier invoice check: PO + receipt -> QuickBooks bill or dispute draft (demo, example data)",
+  "nodes": [
+    {
+      "id": "0638a622-74cc-5cfb-8882-bc6b13f66d3a",
+      "name": "Invoice email (ap@)",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        180
+      ],
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "to:ap@example-pro-supply.com has:attachment filename:pdf",
+          "readStatus": "unread"
+        },
+        "options": {
+          "downloadAttachments": true
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_GMAILOAUTH2_CREDENTIAL_ID",
+          "name": "Gmail - ap@ inbox"
+        }
+      }
+    },
+    {
+      "id": "201c94fd-ce5c-5f3d-9a09-bb6d14573f2a",
+      "name": "PDF dropped in Drive",
+      "type": "n8n-nodes-base.googleDriveTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        400
+      ],
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "triggerOn": "specificFolder",
+        "folderToWatch": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_FOLDER_ID",
+          "cachedResultName": "Supplier invoices"
+        },
+        "event": "fileCreated",
+        "options": {
+          "fileType": "application/pdf"
+        }
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "YOUR_GOOGLEDRIVEOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Drive"
+        }
+      }
+    },
+    {
+      "id": "b40e007b-c2c9-51a7-aa76-768ac5639b58",
+      "name": "Download PDF",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        220,
+        400
+      ],
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.id }}"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "YOUR_GOOGLEDRIVEOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Drive"
+        }
+      }
+    },
+    {
+      "id": "4f766e65-61fb-5b5e-8273-b6e5157c8f48",
+      "name": "Pick the PDF",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        280
+      ],
+      "parameters": {
+        "jsCode": "// One entry point for both sources: Gmail attachment or a file dropped in the Drive folder.\nconst it = $input.first();\nconst bin = it.binary || {};\nconst key = Object.keys(bin).find(k => String(bin[k].mimeType || '').includes('pdf') || /\\.pdf$/i.test(bin[k].fileName || ''));\nif (!key) throw new Error('No PDF in this email / file');\nconst j = it.json;\nconst fromEmail = j.from && j.from.value && j.from.value[0] ? String(j.from.value[0].address || '').toLowerCase() : null;\nreturn [{ json: {\n  source: j.threadId ? 'email' : 'drive', messageId: j.threadId ? j.id : null, threadId: j.threadId || null,\n  fromEmail, subject: j.subject || null, fileName: bin[key].fileName || j.name || 'invoice.pdf',\n}, binary: { data: bin[key] } }];"
+      }
+    },
+    {
+      "id": "38a2addb-71b9-5976-90f7-592fd2ac58af",
+      "name": "PDF to text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        660,
+        280
+      ],
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "data",
+        "options": {}
+      }
+    },
+    {
+      "id": "c0555963-0148-5f9f-b5be-8906f24e63af",
+      "name": "Read invoice",
+      "type": "@n8n/n8n-nodes-langchain.informationExtractor",
+      "typeVersion": 1.2,
+      "position": [
+        880,
+        280
+      ],
+      "parameters": {
+        "text": "={{ $json.text }}",
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"supplier\": {\n      \"type\": \"string\",\n      \"description\": \"supplier company name as printed\"\n    },\n    \"invoice_no\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ]\n    },\n    \"invoice_date\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"YYYY-MM-DD\"\n    },\n    \"due_date\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"YYYY-MM-DD; if only terms are printed (Net 30), null\"\n    },\n    \"payment_terms\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"e.g. Net 30\"\n    },\n    \"po_number\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"our purchase order number referenced on the invoice\"\n    },\n    \"currency\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ]\n    },\n    \"lines\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"sku\": {\n            \"type\": [\n              \"string\",\n              \"null\"\n            ]\n          },\n          \"description\": {\n            \"type\": \"string\"\n          },\n          \"qty\": {\n            \"type\": [\n              \"number\",\n              \"null\"\n            ]\n          },\n          \"unit\": {\n            \"type\": [\n              \"string\",\n              \"null\"\n            ],\n            \"description\": \"box, roll, pack, can, piece\"\n          },\n          \"unit_price\": {\n            \"type\": [\n              \"number\",\n              \"null\"\n            ]\n          },\n          \"line_total\": {\n            \"type\": [\n              \"number\",\n              \"null\"\n            ]\n          }\n        },\n        \"required\": [\n          \"description\",\n          \"qty\",\n          \"unit_price\",\n          \"line_total\"\n        ]\n      }\n    },\n    \"subtotal\": {\n      \"type\": [\n        \"number\",\n        \"null\"\n      ]\n    },\n    \"tax\": {\n      \"type\": [\n        \"number\",\n        \"null\"\n      ]\n    },\n    \"shipping\": {\n      \"type\": [\n        \"number\",\n        \"null\"\n      ]\n    },\n    \"total\": {\n      \"type\": [\n        \"number\",\n        \"null\"\n      ]\n    }\n  },\n  \"required\": [\n    \"supplier\",\n    \"invoice_no\",\n    \"lines\",\n    \"total\"\n  ]\n}",
+        "options": {
+          "systemPromptTemplate": "You read supplier invoices (text taken from a PDF). Copy numbers exactly as printed, do not recalculate or fix them: a wrong total on the invoice must stay wrong in your output, the next step checks the math. If a field is not printed, return null, never guess. Dates as YYYY-MM-DD. If only payment terms are printed, fill payment_terms and leave due_date null."
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "id": "583c6110-f4ab-5911-b3cf-38d18448ab00",
+      "name": "Claude model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [
+        880,
+        460
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "claude-sonnet-4-5-20250929",
+          "cachedResultName": "Claude Sonnet 4.5"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "credentials": {
+        "anthropicApi": {
+          "id": "YOUR_ANTHROPICAPI_CREDENTIAL_ID",
+          "name": "Anthropic API"
+        }
+      }
+    },
+    {
+      "id": "8de5ce26-d5a0-522b-9a6a-cae3f12190d6",
+      "name": "Suppliers",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        0,
+        820
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Purchasing (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Suppliers",
+          "cachedResultName": "Suppliers"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "def0ecd7-9f99-54f7-9879-cae6ccaa3e62",
+      "name": "PO lines",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        220,
+        820
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Purchasing (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "PO lines",
+          "cachedResultName": "PO lines"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "po_number",
+              "lookupValue": "={{ $('Read invoice').first().json.output.po_number }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "d7e7c871-d507-59d9-b466-f02f238fc095",
+      "name": "Goods received",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        440,
+        820
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Purchasing (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Receiving",
+          "cachedResultName": "Receiving"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "po_number",
+              "lookupValue": "={{ $('Read invoice').first().json.output.po_number }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "acb215bf-4caf-5c75-ba28-cac27387ea44",
+      "name": "Invoice log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        660,
+        820
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Purchasing (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Invoice log",
+          "cachedResultName": "Invoice log"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "736ec8b7-daff-5a5c-b494-f57371be3b72",
+      "name": "Check invoice against PO and receipt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        820
+      ],
+      "parameters": {
+        "jsCode": "// Three-way match: invoice vs purchase order vs goods actually received. Nothing is fixed here, only flagged.\nconst TOL_PCT_DEFAULT = 1;      // price may be this % above PO before it counts (per-supplier override in Suppliers sheet)\nconst EPS = 0.02;               // money rounding tolerance\nconst src = $('Pick the PDF').first().json;\nconst inv = $('Read invoice').first().json.output || {};\nconst suppliers = $('Suppliers').all().map(i => i.json).filter(r => r.name);\nconst po = $('PO lines').all().map(i => i.json).filter(r => r.sku);\nconst rec = $('Goods received').all().map(i => i.json).filter(r => r.sku);\nconst log = $('Invoice log').all().map(i => i.json).filter(r => r.invoice_no);\n\nconst norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();\nconst num = v => (v === '' || v == null) ? null : Number(String(v).replace(/[^0-9.\\-]/g, ''));\nconst r2 = n => Math.round(n * 100) / 100;\nconst money = n => n == null ? '?' : '$' + n.toFixed(2);\nconst pl = (n, u) => `${n} ${n === 1 || !u ? (u || 'units') : u.replace(/(x|s|ch|sh)$/, '$1e') + 's'}`;\nconst addDays = (iso, d) => { const t = new Date(iso + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + d); return t.toISOString().slice(0, 10); };\n\nconst supplier = suppliers.find(s => [s.name, ...String(s.aliases || '').split(';')]\n  .some(a => a && norm(a) === norm(inv.supplier))) || null;\nconst tol = supplier && supplier.price_tolerance_pct !== '' && supplier.price_tolerance_pct != null\n  ? Number(supplier.price_tolerance_pct) : TOL_PCT_DEFAULT;\n\nconst issues = [];     // invoice-level problems\nif (!supplier) issues.push({ type: 'unknown_supplier', text: `Supplier \"${inv.supplier}\" is not in the vendor list` });\nif (!po.length) issues.push({ type: 'no_po', text: `PO ${inv.po_number || '(none on the invoice)'} not found` });\nfor (const k of ['invoice_no', 'invoice_date', 'total'])\n  if (inv[k] == null || inv[k] === '') issues.push({ type: 'missing', text: `Could not read ${k.replace('_', ' ')} from the PDF` });\n\n// due date: printed, or invoice date + supplier terms\nlet dueDate = inv.due_date || null;\nconst termDays = num(String(inv.payment_terms || (supplier && supplier.terms) || '').match(/\\d+/)?.[0]);\nif (!dueDate && inv.invoice_date && termDays != null) dueDate = addDays(inv.invoice_date, termDays);\nif (!dueDate) issues.push({ type: 'missing', text: 'No due date and no payment terms' });\n\n// duplicates: same number from the same supplier, or same total on the same date\nconst sameSupplier = l => !supplier || norm(l.supplier) === norm(supplier.name);\nconst dup = log.find(l => sameSupplier(l) && norm(l.invoice_no) === norm(inv.invoice_no));\nconst twin = !dup && log.find(l => sameSupplier(l) && Math.abs(num(l.total) - num(inv.total)) < EPS && l.invoice_date === inv.invoice_date);\nif (dup) issues.push({ type: 'duplicate', text: `Duplicate: invoice ${inv.invoice_no} was already logged ${dup.logged_at || dup.invoice_date} (${dup.status})` });\nelse if (twin) issues.push({ type: 'possible_duplicate', text: `Possible duplicate: same total and date as invoice ${twin.invoice_no}` });\n\nconst poBySku = {};\nfor (const p of po) poBySku[p.sku] = poBySku[p.sku]\n  ? { ...poBySku[p.sku], qty_ordered: num(poBySku[p.sku].qty_ordered) + num(p.qty_ordered) } : p;\nconst received = {};\nfor (const r of rec) received[r.sku] = (received[r.sku] || 0) + num(r.qty_received);\n\nconst lines = [];\nlet sumLines = 0;\n(inv.lines || []).forEach((l, i) => {\n  const qty = num(l.qty), price = num(l.unit_price), total = num(l.line_total);\n  const p = poBySku[l.sku];\n  const flags = [];\n  let atStake = 0;\n  sumLines += total ?? 0;\n  if (qty != null && price != null && total != null && Math.abs(r2(qty * price) - total) > EPS) {\n    flags.push({ type: 'math', text: `${qty} x ${money(price)} = ${money(r2(qty * price))}, invoice says ${money(total)}` });\n    atStake += r2(total - qty * price);\n  }\n  if (!p) {\n    flags.push({ type: 'not_ordered', text: `not on ${inv.po_number || 'the PO'}` });\n    atStake += total ?? 0;\n  } else {\n    const poPrice = num(p.unit_price);\n    if (price != null && price > poPrice * (1 + tol / 100) + 1e-9) {\n      const pct = (price / poPrice - 1) * 100;\n      flags.push({ type: 'price', text: `price ${money(price)}, PO says ${money(poPrice)} (+${pct.toFixed(1)}%)`, pct: r2(pct) });\n      atStake += r2((price - poPrice) * qty);\n    }\n    const got = received[l.sku] || 0;\n    if (qty != null && qty > got) {\n      flags.push({ type: 'qty', text: got ? `${pl(qty - got, l.unit)} more than received (${got} received)` : 'nothing received yet' });\n      atStake += r2((qty - got) * poPrice);\n    }\n  }\n  lines.push({ n: i + 1, sku: l.sku, description: l.description, qty, unit: l.unit || '', unit_price: price, line_total: total,\n    po_price: p ? num(p.unit_price) : null, ordered: p ? num(p.qty_ordered) : null, received: p ? (received[l.sku] || 0) : null,\n    qbItemId: p ? String(p.qb_item_id || '') : null, flags, atStake: r2(atStake), ok: flags.length === 0 });\n});\n\n// invoice arithmetic\nconst subtotal = num(inv.subtotal), tax = num(inv.tax) || 0, shipping = num(inv.shipping) || 0, total = num(inv.total);\nif (subtotal != null && Math.abs(r2(sumLines) - subtotal) > EPS)\n  issues.push({ type: 'math', text: `Lines add up to ${money(r2(sumLines))}, subtotal says ${money(subtotal)}` });\nif (total != null && Math.abs(r2((subtotal ?? sumLines) + tax + shipping) - total) > EPS)\n  issues.push({ type: 'math', text: `Subtotal + tax + shipping = ${money(r2((subtotal ?? sumLines) + tax + shipping))}, total says ${money(total)}` });\n\nconst flagged = lines.filter(l => !l.ok);\nconst atStake = r2(flagged.reduce((s, l) => s + l.atStake, 0));\nreturn [{ json: { ...src, invoice: { ...inv, due_date: dueDate }, supplier, lines, issues,\n  flaggedLines: flagged.length, atStake, payableIfCorrected: total != null ? r2(total - atStake) : null,\n  clear: issues.length === 0 && flagged.length === 0 } }];"
+      }
+    },
+    {
+      "id": "5947e478-0564-58d4-9780-2c4d492dbc6e",
+      "name": "All clear?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        820
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "5f66c32f-8bdd-570e-ad4f-eae2057acda2",
+              "leftValue": "={{ $json.clear }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "2b23feda-c5bf-5b3c-9f05-27e6e1e72407",
+      "name": "Build bill",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        820
+      ],
+      "parameters": {
+        "jsCode": "// QuickBooks bill = the invoice entered as unpaid with its due date. Nothing is paid by this workflow.\nconst c = $('Check invoice against PO and receipt').first().json;\nconst inv = c.invoice;\nconst approvedAnyway = $('Ask AP: Approve anyway / Dispute').isExecuted;\nconst fallbackAccount = $vars.QB_EXPENSE_ACCOUNT_ID || 'EXAMPLE_ACCOUNT_ID';\nconst Line = c.lines.map(l => l.qbItemId\n  ? { DetailType: 'ItemBasedExpenseLineDetail', Amount: l.line_total, Description: `${l.sku} ${l.description}`,\n      ItemBasedExpenseLineDetail: { ItemRef: { value: l.qbItemId }, Qty: l.qty, UnitPrice: l.unit_price } }\n  : { DetailType: 'AccountBasedExpenseLineDetail', Amount: l.line_total, Description: `${l.sku || ''} ${l.description}`.trim(),\n      AccountBasedExpenseLineDetail: { AccountRef: { value: fallbackAccount } } });\nconst note = approvedAnyway\n  ? `Approved anyway in Slack with ${c.flaggedLines} flagged line(s), ${c.issues.length} invoice issue(s).`\n  : 'Matched PO and goods receipt, no issues.';\nreturn [{ json: { ...c, approvedAnyway, bill: {\n  VendorRef: { value: String(c.supplier && c.supplier.qb_vendor_id || '') },\n  DocNumber: inv.invoice_no, TxnDate: inv.invoice_date, DueDate: inv.due_date,\n  Line,\n  PrivateNote: `${inv.po_number || 'no PO'} · ${c.fileName} · ${note}`.slice(0, 4000),\n} } }];"
+      }
+    },
+    {
+      "id": "71992cea-3763-5b2d-8bfb-017c69bad09d",
+      "name": "Create bill (unpaid)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        820
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://quickbooks.api.intuit.com/v3/company/{{ $vars.QB_REALM_ID || 'EXAMPLE_REALM_ID' }}/bill?minorversion=75",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "quickBooksOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.bill) }}",
+        "options": {}
+      },
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "id": "YOUR_QUICKBOOKSOAUTH2API_CREDENTIAL_ID",
+          "name": "QuickBooks Online"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "0efa8688-a4e7-5dea-ad0c-fd1c226b8957",
+      "name": "Discrepancy card",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        1260
+      ],
+      "parameters": {
+        "jsCode": "// Slack card for accounts payable: the invoice in one line, then only what does not match.\nconst c = $input.first().json;\nconst inv = c.invoice;\nconst pl = (n, u) => `${n} ${n === 1 || !u ? (u || 'units') : u.replace(/(x|s|ch|sh)$/, '$1e') + 's'}`;\nconst money = n => n == null ? '?' : '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });\nconst head = `*Invoice ${inv.invoice_no || '?'}* from ${inv.supplier} · ${inv.po_number || 'no PO'} · due ${inv.due_date || '?'} · *${money(inv.total)}*`;\nconst sum = c.flaggedLines\n  ? `${c.flaggedLines} of ${c.lines.length} lines do not match - *${money(c.atStake)} in question*`\n  : `Lines match, but the invoice itself needs a look`;\nconst bad = c.lines.filter(l => !l.ok).map(l =>\n  `:red_circle: line ${l.n} \\`${l.sku || '-'}\\` ${l.description}: ${pl(l.qty, l.unit)} x ${money(l.unit_price)} - ${l.flags.map(f => f.text).join('; ')}`);\nconst inv_issues = c.issues.map(i => `:warning: ${i.text}`);\nconst okN = c.lines.filter(l => l.ok).length;\nconst foot = `:white_check_mark: ${okN} line(s) match the PO and the receipt.\\n`\n  + `*Approve anyway* enters the bill for the full amount. *Dispute* saves a draft email to the supplier in Gmail Drafts - it is not sent.`;\nreturn [{ json: { ...c, slackText: [head, sum, '', ...inv_issues, ...bad, '', foot].join('\\n') } }];"
+      }
+    },
+    {
+      "id": "febb8772-4f82-5515-a71c-ed82216764a3",
+      "name": "Ask AP: Approve anyway / Dispute",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        220,
+        1260
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendAndWait",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#accounts-payable",
+          "cachedResultName": "#accounts-payable"
+        },
+        "message": "={{ $json.slackText }}",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double",
+            "approveLabel": "Approve anyway",
+            "disapproveLabel": "Dispute"
+          }
+        },
+        "options": {}
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - accounts payable"
+        }
+      }
+    },
+    {
+      "id": "e6520133-eace-5591-b58d-a5e922cceca0",
+      "name": "Approved anyway?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        1260
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7993666b-09a8-5122-9c90-3b56698c5294",
+              "leftValue": "={{ $json.data.approved }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "603ab361-9ab0-57c6-8fc4-10de54b698e2",
+      "name": "Draft supplier email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        1380
+      ],
+      "parameters": {
+        "jsCode": "// Draft for the supplier. Saved to Gmail Drafts; a person reads it, edits it and sends it.\nconst c = $('Discrepancy card').first().json;\nconst inv = c.invoice;\nconst money = n => '$' + Number(n).toFixed(2);\nconst pl = (n, u) => `${n} ${n === 1 || !u ? (u || 'units') : u.replace(/(x|s|ch|sh)$/, '$1e') + 's'}`;\nconst items = [];\nfor (const l of c.lines.filter(x => !x.ok)) {\n  for (const f of l.flags) {\n    if (f.type === 'price') items.push(`${l.sku} ${l.description}: invoiced at ${money(l.unit_price)} per ${l.unit || 'unit'}, our PO price is ${money(l.po_price)} (+${f.pct.toFixed(1)}%). Difference ${money((l.unit_price - l.po_price) * l.qty)}.`);\n    else if (f.type === 'qty') items.push(`${l.sku} ${l.description}: invoiced ${pl(l.qty, l.unit)}, we received ${l.received}. Difference ${money((l.qty - l.received) * l.po_price)}.`);\n    else if (f.type === 'not_ordered') items.push(`${l.sku || ''} ${l.description}: not on ${inv.po_number}. ${money(l.line_total)}.`.trim());\n    else if (f.type === 'math') items.push(`${l.sku} ${l.description}: ${f.text}.`);\n  }\n}\nfor (const i of c.issues) if (i.type === 'math' || i.type === 'duplicate') items.push(i.text + '.');\nconst body = [\n  'Hello,', '',\n  `We checked invoice ${inv.invoice_no} against our purchase order ${inv.po_number} and the goods we received. ${items.length === 1 ? 'One point does' : (['Two', 'Three', 'Four', 'Five'][items.length - 2] || items.length) + ' points do'} not match:`, '',\n  ...items.map((t, i) => `${i + 1}. ${t}`), '',\n  c.atStake ? `Could you send a corrected invoice or a credit note for ${money(c.atStake)}? The other lines are fine.` : 'Could you send a corrected invoice?',\n  '', 'Thank you,', 'Accounts payable', 'Example Pro Supply',\n].join('\\n');\nreturn [{ json: { to: (c.supplier && c.supplier.email) || c.fromEmail || '',\n  subject: `Invoice ${inv.invoice_no} (${inv.po_number}) - ${items.length} point(s) to correct`, body } }];"
+      }
+    },
+    {
+      "id": "7a65f467-f3ec-5a2b-96de-6a2a1ec53b0a",
+      "name": "Save draft (not sent)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        880,
+        1380
+      ],
+      "parameters": {
+        "resource": "draft",
+        "operation": "create",
+        "subject": "={{ $json.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body }}",
+        "options": {
+          "sendTo": "={{ $json.to }}",
+          "threadId": "={{ $('Pick the PDF').first().json.threadId || '' }}"
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_GMAILOAUTH2_CREDENTIAL_ID",
+          "name": "Gmail - ap@ inbox"
+        }
+      }
+    },
+    {
+      "id": "9d78b523-889b-5cb8-aeb9-cf89c3e31fda",
+      "name": "Log row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        1260
+      ],
+      "parameters": {
+        "jsCode": "// One log row per invoice, whichever way it went. The same sheet feeds the duplicate check.\nconst c = $('Check invoice against PO and receipt').first().json;\nconst inv = c.invoice;\nlet status, detail;\nif ($('Create bill (unpaid)').isExecuted) {\n  const b = $('Create bill (unpaid)').first().json.Bill || {};\n  status = $('Build bill').first().json.approvedAnyway ? 'approved_anyway' : 'bill_created';\n  detail = `QuickBooks bill ${b.Id || ''}, due ${inv.due_date}`;\n} else {\n  status = 'disputed';\n  detail = 'Draft email to supplier in Gmail Drafts (not sent)';\n}\nreturn [{ json: { logged_at: $now.toISO(), supplier: inv.supplier, invoice_no: inv.invoice_no, invoice_date: inv.invoice_date,\n  po_number: inv.po_number, total: inv.total, due_date: inv.due_date, status, flagged_lines: c.flaggedLines,\n  at_stake: c.atStake, issues: [...c.issues.map(i => i.text), ...c.lines.filter(l => !l.ok).map(l => `line ${l.n}: ${l.flags.map(f => f.text).join('; ')}`)].join(' | '),\n  detail, file: c.fileName } }];"
+      }
+    },
+    {
+      "id": "b614941b-36e2-5e73-9f69-e39d4d4c92ae",
+      "name": "Append to invoice log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1540,
+        1260
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Purchasing (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Invoice log",
+          "cachedResultName": "Invoice log"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "e24e8012-5f45-5e1b-90dd-133d65cb59af",
+      "name": "Post result",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1760,
+        1260
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#accounts-payable",
+          "cachedResultName": "#accounts-payable"
+        },
+        "text": "={{ {bill_created: ':white_check_mark: Bill entered', approved_anyway: ':ballot_box_with_check: Bill entered (approved anyway)', disputed: ':envelope: Dispute draft saved in Gmail Drafts, not sent'}[$json.status] }} - {{ $json.supplier }} {{ $json.invoice_no }}, {{ $json.total }}, due {{ $json.due_date }}",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - accounts payable"
+        }
+      }
+    },
+    {
+      "id": "e500c153-2520-5160-8327-f40871f6fe18",
+      "name": "1 - Read the invoice",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        40
+      ],
+      "parameters": {
+        "content": "## 1 - Read the invoice\nInvoice PDF arrives at ap@ (Gmail) or lands in a Drive folder. Text taken from the PDF, Claude (Information Extractor, temperature 0) returns supplier, number, dates, PO, terms, lines (SKU, qty, price, total) and totals, copied as printed.",
+        "width": 1180,
+        "height": 140
+      }
+    },
+    {
+      "id": "537c22bf-fdeb-5677-858a-7c388bf25dab",
+      "name": "2 - Check against the order and the receipt",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        640
+      ],
+      "parameters": {
+        "content": "## 2 - Check against the order and the receipt\nGoogle Sheets: suppliers, purchase order lines, goods received, invoice log. Each line: on the PO? price above PO price? more than received? line math. Whole invoice: duplicate, subtotal and total math, due date from terms.",
+        "width": 1880,
+        "height": 140
+      }
+    },
+    {
+      "id": "079418f2-e49d-5a52-a136-8602df7933bc",
+      "name": "3 - Problems go to a person",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        1080
+      ],
+      "parameters": {
+        "content": "## 3 - Problems go to a person\nSlack card lists only the lines that do not match and the amount in question. Approve anyway -> bill. Dispute -> a draft email to the supplier with each point, saved in Gmail Drafts, never sent by the workflow.",
+        "width": 1180,
+        "height": 140
+      }
+    },
+    {
+      "id": "649ad7bf-1a87-5848-867d-aefeb675603e",
+      "name": "4 - Bill and log",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1280,
+        1080
+      ],
+      "parameters": {
+        "content": "## 4 - Bill and log\nClean or approved invoice -> unpaid bill in QuickBooks with the due date, nothing is paid. Every invoice -> one row in the log (also used for the duplicate check) and a line in Slack.",
+        "width": 700,
+        "height": 140
+      }
+    }
+  ],
+  "connections": {
+    "Invoice email (ap@)": {
+      "main": [
+        [
+          {
+            "node": "Pick the PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PDF dropped in Drive": {
+      "main": [
+        [
+          {
+            "node": "Download PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download PDF": {
+      "main": [
+        [
+          {
+            "node": "Pick the PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick the PDF": {
+      "main": [
+        [
+          {
+            "node": "PDF to text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PDF to text": {
+      "main": [
+        [
+          {
+            "node": "Read invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read invoice": {
+      "main": [
+        [
+          {
+            "node": "Suppliers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Suppliers": {
+      "main": [
+        [
+          {
+            "node": "PO lines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PO lines": {
+      "main": [
+        [
+          {
+            "node": "Goods received",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Goods received": {
+      "main": [
+        [
+          {
+            "node": "Invoice log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Invoice log": {
+      "main": [
+        [
+          {
+            "node": "Check invoice against PO and receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check invoice against PO and receipt": {
+      "main": [
+        [
+          {
+            "node": "All clear?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build bill": {
+      "main": [
+        [
+          {
+            "node": "Create bill (unpaid)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create bill (unpaid)": {
+      "main": [
+        [
+          {
+            "node": "Log row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Discrepancy card": {
+      "main": [
+        [
+          {
+            "node": "Ask AP: Approve anyway / Dispute",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask AP: Approve anyway / Dispute": {
+      "main": [
+        [
+          {
+            "node": "Approved anyway?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft supplier email": {
+      "main": [
+        [
+          {
+            "node": "Save draft (not sent)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save draft (not sent)": {
+      "main": [
+        [
+          {
+            "node": "Log row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log row": {
+      "main": [
+        [
+          {
+            "node": "Append to invoice log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append to invoice log": {
+      "main": [
+        [
+          {
+            "node": "Post result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "All clear?": {
+      "main": [
+        [
+          {
+            "node": "Build bill",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Discrepancy card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved anyway?": {
+      "main": [
+        [
+          {
+            "node": "Build bill",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Draft supplier email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Read invoice",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/New_York"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [],
+  "active": false
+}

@@ -1,0 +1,1300 @@
+{
+  "name": "Supplier price list -> Shopify, big changes wait for Approve (demo, example data)",
+  "nodes": [
+    {
+      "id": "69fcd28f-bc4f-520c-be64-0430ed5e4333",
+      "name": "Price list by email",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        120
+      ],
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyHour"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "to:prices@example-pro-supply.com has:attachment (filename:xlsx OR filename:csv)",
+          "readStatus": "unread"
+        },
+        "options": {
+          "downloadAttachments": true
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_GMAILOAUTH2_CREDENTIAL_ID",
+          "name": "Gmail - prices@ inbox"
+        }
+      }
+    },
+    {
+      "id": "80670346-0358-585b-8c9c-5288aaa9edb9",
+      "name": "Price list in Drive folder",
+      "type": "n8n-nodes-base.googleDriveTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyHour"
+            }
+          ]
+        },
+        "triggerOn": "specificFolder",
+        "folderToWatch": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_FOLDER_ID",
+          "cachedResultName": "Supplier price lists"
+        },
+        "event": "fileCreated",
+        "options": {}
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "YOUR_GOOGLEDRIVEOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Drive"
+        }
+      }
+    },
+    {
+      "id": "79484984-539f-5202-88ac-ed92102c4472",
+      "name": "Download file",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        200,
+        300
+      ],
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.id }}",
+          "cachedResultName": "new price list"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "YOUR_GOOGLEDRIVEOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Drive"
+        }
+      }
+    },
+    {
+      "id": "4f94de72-5074-5ccf-b8ea-d2964093677f",
+      "name": "Prepare file",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Two doors (email attachment or a file dropped in the Drive folder), one shape after this node:\n// the price list in binary \"data\", the supplier key and the file name next to it.\nconst out = [];\nfor (const item of $input.all()) {\n  const j = item.json, bin = item.binary || {};\n  const key = Object.keys(bin).find(k => /\\.(xlsx|xls|csv)$/i.test(bin[k].fileName || ''));\n  if (!key) continue;                                   // email without a price list -> nothing to do\n  const from = (j.from && j.from.value && j.from.value[0]) || {};\n  const email = String(from.address || '').toLowerCase();\n  const fileName = bin[key].fileName;\n  // supplier key: sender domain for email, file name prefix for Drive (\"northline_price_list_2026-10.xlsx\")\n  const supplier = email ? email.split('@')[1].split('.')[0] : fileName.split(/[_\\s-]/)[0].toLowerCase();\n  out.push({ json: { supplier, fileName, source: email ? 'email ' + email : 'Google Drive',\n    isCsv: /\\.csv$/i.test(fileName), receivedAt: new Date().toISOString() }, binary: { data: bin[key] } });\n}\nreturn out.slice(0, 1);                                 // one price list per run"
+      }
+    },
+    {
+      "id": "633260f6-06b6-5ed1-bccb-65177d9c405a",
+      "name": "CSV file?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        600,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d3d8ea58-bbdf-528d-8bf8-bcf8d6e869b9",
+              "leftValue": "={{ $json.isCsv }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d22a1ab7-0db2-5340-806c-0e5e4d4ea138",
+      "name": "Read CSV",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        800,
+        120
+      ],
+      "parameters": {
+        "operation": "csv",
+        "binaryPropertyName": "data",
+        "options": {
+          "headerRow": true
+        }
+      }
+    },
+    {
+      "id": "a84445d8-451b-5348-bb86-8343109c7f5e",
+      "name": "Read Excel",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        800,
+        300
+      ],
+      "parameters": {
+        "operation": "xlsx",
+        "binaryPropertyName": "data",
+        "options": {
+          "headerRow": true
+        }
+      }
+    },
+    {
+      "id": "9c134b9b-ac5a-52e4-8658-62be00734946",
+      "name": "Collect rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1000,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// All rows of the price list in one item, plus a header signature to find a saved column map for this layout.\nconst f = $('Prepare file').first().json;\nconst rows = $input.all().map(i => i.json)\n  .filter(r => Object.values(r).some(v => String(v ?? '').trim() !== ''));\nconst headers = [...new Set(rows.flatMap(r => Object.keys(r)))];\nconst signature = headers.map(h => h.trim().toLowerCase()).sort().join('|');\nreturn [{ json: { ...f, rows, headers, signature, sample: JSON.stringify(rows.slice(0, 5)) } }];"
+      }
+    },
+    {
+      "id": "b291aae6-8eb6-5487-9bbb-8eb139598ee9",
+      "name": "Saved column maps",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1200,
+        200
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Price sync (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Column maps",
+          "cachedResultName": "Column maps"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "0a8ca2ed-dfb3-53eb-9dbf-6b225a624072",
+      "name": "Pick column map",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1400,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Same supplier, same columns as last time -> reuse the saved map, no AI call. New layout -> AI maps it.\nconst p = $('Collect rows').first().json;\nconst saved = $input.all().map(i => i.json)\n  .find(r => r.supplier === p.supplier && r.signature === p.signature && r.map_json);\nreturn [{ json: { ...p, map: saved ? JSON.parse(saved.map_json) : null, mapSource: saved ? 'saved' : 'ai' } }];"
+      }
+    },
+    {
+      "id": "aae70cf9-9d2c-5070-ad94-2b6ae7d2afad",
+      "name": "Known layout?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1600,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e2302103-c73b-5ea0-922e-52309f02e27a",
+              "leftValue": "={{ $json.mapSource }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "saved"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7858c297-90a5-5d21-9ad6-b0e4ea9b5dd7",
+      "name": "Map columns (AI)",
+      "type": "@n8n/n8n-nodes-langchain.informationExtractor",
+      "typeVersion": 1.2,
+      "position": [
+        1800,
+        300
+      ],
+      "parameters": {
+        "text": "=Supplier: {{ $json.supplier }}\nColumn headers: {{ $json.headers.join(' | ') }}\nFirst rows (JSON): {{ $json.sample }}",
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"sku\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"exact header of the supplier part number / SKU column\"\n    },\n    \"name\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"exact header of the product name / description column\"\n    },\n    \"cost\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"exact header of the purchase price for the store (net, dealer, wholesale)\"\n    },\n    \"stock\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"exact header of the quantity available at the supplier\"\n    },\n    \"case_qty\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"exact header of the order multiple / case quantity / pack size\"\n    },\n    \"currency\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"ISO code if visible in headers or values\"\n    },\n    \"confidence\": {\n      \"type\": \"number\",\n      \"description\": \"0..1, how sure the whole map is\"\n    },\n    \"notes\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"anything a person should know, e.g. two price columns\"\n    }\n  },\n  \"required\": [\n    \"sku\",\n    \"name\",\n    \"cost\",\n    \"confidence\"\n  ]\n}",
+        "options": {
+          "systemPromptTemplate": "You map a supplier price list to the fields of an online store. You get the column headers and the first rows. For each field return the EXACT header text of the matching column, or null if the list has no such column. Never invent a header and never return a value instead of a header. If there are several price columns (retail, net, dealer), cost is the one the store pays; say so in notes and lower the confidence."
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "id": "f49429ee-1cc6-5f0a-bb51-7637abc94615",
+      "name": "Claude model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [
+        1800,
+        460
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "claude-sonnet-4-5-20250929",
+          "cachedResultName": "Claude Sonnet 4.5"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "credentials": {
+        "anthropicApi": {
+          "id": "YOUR_ANTHROPICAPI_CREDENTIAL_ID",
+          "name": "Anthropic API"
+        }
+      }
+    },
+    {
+      "id": "0462ea79-d03a-55e4-91cd-ae0d16fa4e21",
+      "name": "Save column map",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2100,
+        300
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Price sync (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Column maps",
+          "cachedResultName": "Column maps"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "supplier": "={{ $('Pick column map').first().json.supplier }}",
+            "signature": "={{ $('Pick column map').first().json.signature }}",
+            "map_json": "={{ JSON.stringify($json.output) }}",
+            "saved_at": "={{ $now.toISO() }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "supplier",
+              "displayName": "supplier",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "signature",
+              "displayName": "signature",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "map_json",
+              "displayName": "map_json",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "saved_at",
+              "displayName": "saved_at",
+              "type": "string",
+              "display": true,
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "f5a8f6da-5f8b-5948-bf70-c1b7f632c86d",
+      "name": "Pricing rules",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        0,
+        800
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Price sync (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Pricing rules",
+          "cachedResultName": "Pricing rules"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "0e1a7abc-86c7-5e22-ba38-a792734cd7dd",
+      "name": "Apply column map and markup",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        200,
+        800
+      ],
+      "parameters": {
+        "jsCode": "// Supplier rows -> store fields, cost -> retail by the markup rule from the 'Pricing rules' tab.\n// A row that can't be read (no SKU, no price, no rule) goes to CHECK and never reaches the store.\nconst p = $('Pick column map').first().json;\nconst map = p.map || $('Map columns (AI)').first().json.output;\nconst rules = $input.all().map(i => i.json).filter(r => r.markup !== undefined && r.markup !== '')\n  .map(r => ({ min: Number(r.min_cost), max: Number(r.max_cost), markup: Number(r.markup) }));\n\nconst num = v => {                     // \"$6.10\", \"1,250\", \"12,50\", \"1.234,56\", \"500+\", \"call\"\n  if (v === null || v === undefined) return null;\n  if (typeof v === 'number') return v;\n  let s = String(v).replace(/[^0-9.,-]/g, '');\n  if (!s) return null;\n  if (s.includes(',') && s.includes('.'))   // the separator that comes last is the decimal one\n    s = s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\\./g, '').replace(',', '.') : s.replace(/,/g, '');\n  else if (s.includes(',')) s = /,\\d{1,2}$/.test(s) ? s.replace(',', '.') : s.replace(/,/g, '');\n  const n = Number(s);\n  return Number.isFinite(n) ? n : null;\n};\nconst retailFor = cost => {\n  const r = rules.find(x => cost >= x.min && cost < x.max);\n  if (!r) return { retail: null, markup: null };\n  return { retail: Math.floor(cost * r.markup) + 0.99, markup: r.markup };   // ends in .99\n};\nconst col = (row, field) => (map[field] ? row[map[field]] : null);\n\nconst items = p.rows.map(row => {\n  const sku = String(col(row, 'sku') ?? '').trim().toUpperCase();\n  const cost = num(col(row, 'cost'));\n  const stock = num(col(row, 'stock'));\n  const caseQty = num(col(row, 'case_qty'));\n  const { retail, markup } = cost === null ? {} : retailFor(cost);\n  const problem = !sku ? 'no SKU' : cost === null ? `price \"${col(row, 'cost')}\" is not a number`\n    : retail === null ? 'no markup rule for this cost' : null;\n  return { sku, name: String(col(row, 'name') ?? '').trim(), cost, stock: stock === null ? null : Math.round(stock),\n    caseQty, retail: retail === null || retail === undefined ? null : Math.round(retail * 100) / 100, markup, problem };\n});\nreturn [{ json: { supplier: p.supplier, fileName: p.fileName, source: p.source, mapSource: p.mapSource, map, items } }];"
+      }
+    },
+    {
+      "id": "c5be1e73-f8cb-59f6-b7f0-733af38affb1",
+      "name": "Shopify products",
+      "type": "n8n-nodes-base.shopify",
+      "typeVersion": 1,
+      "position": [
+        400,
+        800
+      ],
+      "parameters": {
+        "authentication": "accessToken",
+        "resource": "product",
+        "operation": "getAll",
+        "returnAll": true,
+        "additionalFields": {}
+      },
+      "credentials": {
+        "shopifyAccessTokenApi": {
+          "id": "YOUR_SHOPIFYACCESSTOKENAPI_CREDENTIAL_ID",
+          "name": "Shopify - Example Pro Supply (custom app)"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "135e5ea1-6285-5c89-8b71-a3a1dde95be4",
+      "name": "Compare with store",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        600,
+        800
+      ],
+      "parameters": {
+        "jsCode": "// Price list vs the store. Retail change up to THRESHOLD % and stock go live by themselves.\n// Bigger price moves, a changed case quantity and new products wait for a person.\nconst THRESHOLD = Number($vars.PRICE_APPROVAL_PCT || 5);\nconst list = $('Apply column map and markup').first().json;\nconst bySku = {};\nfor (const p of $input.all().map(i => i.json)) {\n  const tags = String(p.tags || '').split(',').map(t => t.trim());\n  const caseTag = tags.find(t => t.startsWith('case:'));\n  for (const v of p.variants || []) if (v.sku) bySku[String(v.sku).trim().toUpperCase()] = {\n    productId: p.id, title: p.title, variantId: v.id, inventoryItemId: v.inventory_item_id,\n    price: Number(v.price), stock: v.inventory_quantity, caseQty: caseTag ? Number(caseTag.slice(5)) : null, caseTag };\n}\nconst changes = list.items.map(r => {\n  const s = bySku[r.sku];\n  const c = { sku: r.sku, name: r.name, cost: r.cost, oldPrice: s ? s.price : null, newPrice: r.retail,\n    pct: null, oldStock: s ? s.stock : null, newStock: r.stock, oldCase: s ? s.caseQty : null, newCase: r.caseQty,\n    store: s || null, priceAuto: false, stockAuto: false, approval: [], status: 'no change' };\n  if (r.problem) { c.status = 'check'; c.approval.push(r.problem); return c; }\n  if (!s) { c.status = 'approval'; c.approval.push('new product, goes in as a draft'); return c; }\n  c.pct = Math.round((r.retail - s.price) / s.price * 1000) / 10;\n  if (r.retail !== s.price) {\n    if (Math.abs(c.pct) > THRESHOLD) c.approval.push(`price ${c.pct > 0 ? 'up' : 'down'} ${Math.abs(c.pct)}%`);\n    else c.priceAuto = true;\n  }\n  if (r.caseQty && s.caseQty && r.caseQty !== s.caseQty) c.approval.push(`case qty ${s.caseQty} -> ${r.caseQty}`);\n  if (r.stock !== null && r.stock !== s.stock) c.stockAuto = true;\n  c.status = c.approval.length ? 'approval' : (c.priceAuto || c.stockAuto) ? 'applied' : 'no change';\n  return c;\n});\nconst count = st => changes.filter(c => c.status === st).length;\nreturn [{ json: { ...list, items: undefined, threshold: THRESHOLD, changes,\n  counts: { rows: changes.length, applied: count('applied'), approval: count('approval'), check: count('check'),\n    unchanged: count('no change'), outOfStock: changes.filter(c => c.store && c.newStock === 0 && c.oldStock !== 0).length } } }];"
+      }
+    },
+    {
+      "id": "2be1a07f-e8c5-5311-9ea8-cb6cfd3285c7",
+      "name": "Small changes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        820,
+        720
+      ],
+      "parameters": {
+        "jsCode": "// Small changes go to Shopify now: price within the threshold, supplier cost, stock (for every known SKU, also the ones waiting).\nconst o = $input.first().json;\nconst LOC = 'gid://shopify/Location/' + ($vars.SHOPIFY_LOCATION_ID || 'EXAMPLE_LOCATION_ID');\nconst gid = (t, id) => `gid://shopify/${t}/${id}`;\nconst PRICE = \"mutation($productId: ID!, $variants: [ProductVariantsBulkInput!]!) { productVariantsBulkUpdate(productId: $productId, variants: $variants) { productVariants { id price } userErrors { field message } } }\";\nconst STOCK = \"mutation($input: InventorySetQuantitiesInput!) { inventorySetQuantities(input: $input) { userErrors { field message } } }\";\nconst out = [];\nfor (const c of o.changes.filter(c => c.store && c.status !== 'check')) {\n  const v = { id: gid('ProductVariant', c.store.variantId), inventoryItem: { cost: c.cost } };\n  if (c.priceAuto) v.price = c.newPrice.toFixed(2);\n  out.push({ json: { kind: 'price', sku: c.sku, query: PRICE, variables: { productId: gid('Product', c.store.productId), variants: [v] } } });\n}\nconst qty = o.changes.filter(c => c.stockAuto).map(c => ({\n  inventoryItemId: gid('InventoryItem', c.store.inventoryItemId), locationId: LOC, quantity: c.newStock }));\nif (qty.length) out.push({ json: { kind: 'stock', sku: qty.length + ' SKUs', query: STOCK,\n  variables: { input: { name: 'available', reason: 'correction', ignoreCompareQuantity: true, quantities: qty } } } });\nreturn out;"
+      }
+    },
+    {
+      "id": "4a038db8-966e-5f8a-a0b3-ffef3e950596",
+      "name": "Shopify: apply small changes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1040,
+        720
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://{{ $vars.SHOPIFY_SHOP || 'example-pro-supply' }}.myshopify.com/admin/api/2025-01/graphql.json",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "shopifyAccessTokenApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: $json.query, variables: $json.variables }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "shopifyAccessTokenApi": {
+          "id": "YOUR_SHOPIFYACCESSTOKENAPI_CREDENTIAL_ID",
+          "name": "Shopify - Example Pro Supply (custom app)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "413dcb85-9793-578c-b051-9a86db6f6945",
+      "name": "Log rows: automatic",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1260,
+        720
+      ],
+      "parameters": {
+        "jsCode": "// One log row per SKU changed automatically. Shopify userErrors, if any, go into the row.\nconst o = $('Compare with store').first().json;\nconst errors = $input.all().flatMap(i => Object.values(i.json.data || {}).flatMap(r => (r && r.userErrors) || []))\n  .map(e => e.message);\nconst now = new Date().toISOString();\nreturn o.changes.filter(c => c.priceAuto || c.stockAuto).map(c => ({ json: {\n  time: now, supplier: o.supplier, file: o.fileName, sku: c.sku,\n  old_price: c.oldPrice, new_price: c.priceAuto ? c.newPrice : c.oldPrice, cost: c.cost,\n  old_stock: c.oldStock, new_stock: c.stockAuto ? c.newStock : c.oldStock,\n  status: errors.length ? 'error' : 'applied automatically', note: errors.join('; ') } }));"
+      }
+    },
+    {
+      "id": "843ad30d-8b45-517c-a4d5-9dc9789912f6",
+      "name": "Log: automatic",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1480,
+        720
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Price sync (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Price sync log",
+          "cachedResultName": "Price sync log"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "03efa908-b841-501e-99fc-aa45c886f3d7",
+      "name": "Change report rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        820,
+        910
+      ],
+      "parameters": {
+        "jsCode": "// The change report the manager opens from Slack: every row that is not 'no change'.\nconst o = $input.first().json;\nconst day = new Date().toISOString().slice(0, 10);\nconst label = { applied: 'applied', approval: 'waits for approval', check: 'check by hand' };\nconst rows = o.changes.filter(c => c.status !== 'no change').map(c => ({ json: {\n  date: day, supplier: o.supplier, file: o.fileName, sku: c.sku, product: c.name,\n  old_price: c.oldPrice ?? '', new_price: c.newPrice ?? '', change_pct: c.pct ?? '',\n  old_stock: c.oldStock ?? '', new_stock: c.newStock ?? '', status: label[c.status],\n  reason: [c.approval.join('; '), c.store && c.newStock === 0 && c.oldStock !== 0 ? 'out of stock at supplier' : '',\n    c.status === 'approval' && c.stockAuto ? 'stock already updated' : ''].filter(Boolean).join('; ') } }));\nreturn rows.length ? rows : [{ json: { date: day, supplier: o.supplier, file: o.fileName, status: 'no changes' } }];"
+      }
+    },
+    {
+      "id": "f60a531a-0d9e-54d2-a934-9fc345f67493",
+      "name": "Write change report",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1040,
+        910
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Price sync (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Change report",
+          "cachedResultName": "Change report"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "8059e734-1902-5846-a049-8073b94e0f1f",
+      "name": "Anything waiting?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1260,
+        910
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f045404f-b3b3-56d4-a708-759f544ab363",
+              "leftValue": "={{ $('Compare with store').first().json.counts.approval + $('Compare with store').first().json.counts.check }}",
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              },
+              "rightValue": 0
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "d76f5272-5212-52c0-853e-37317050b0c2",
+      "name": "Summary for manager",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        1330
+      ],
+      "parameters": {
+        "jsCode": "// Slack message: what already went live, what waits for Approve, what needs a person.\nconst o = $('Compare with store').first().json;\nconst k = o.counts;\nconst money = n => n == null ? '-' : '$' + Number(n).toFixed(2);\nconst wait = o.changes.filter(c => c.status === 'approval').map(c => c.store\n  ? `• ${c.sku} ${c.name}: ${money(c.oldPrice)} -> ${money(c.newPrice)} _(${c.approval.join(', ')})_`\n  : `• ${c.sku} ${c.name}: *new*, draft at ${money(c.newPrice)}`).join('\\n');\nconst check = o.changes.filter(c => c.status === 'check').map(c => `• ${c.sku}: ${c.approval.join(', ')}`).join('\\n');\nconst text = [\n  `*Price list from ${o.supplier}* (${o.fileName}, ${k.rows} rows, columns: ${o.mapSource === 'saved' ? 'saved map' : 'mapped by AI, please glance at the report'})`,\n  `Applied automatically: ${k.applied} (price moves up to ${o.threshold}% and stock${k.outOfStock ? `, ${k.outOfStock} now out of stock` : ''})`,\n  `*Waits for you: ${k.approval}*`, wait,\n  k.check ? `*Check by hand: ${k.check}* (not applied)\\n${check}` : '',\n  `Report: <https://docs.google.com/spreadsheets/d/${$vars.PRICE_SHEET_ID || 'EXAMPLE_SHEET_ID'}|Change report>`,\n  'Approve applies the waiting lines (new products as drafts). Hold keeps the store as it is.'\n].filter(Boolean).join('\\n');\nreturn [{ json: { text } }];"
+      }
+    },
+    {
+      "id": "93436eee-d779-5921-841f-be78c6291125",
+      "name": "Ask manager: Approve / Hold",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        620,
+        1330
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendAndWait",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#pricing",
+          "cachedResultName": "#pricing"
+        },
+        "message": "={{ $json.text }}",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double",
+            "approveLabel": "Approve",
+            "disapproveLabel": "Hold"
+          }
+        },
+        "options": {
+          "limitWaitTime": {
+            "values": {
+              "limitType": "afterTimeInterval",
+              "resumeAmount": 24,
+              "resumeUnit": "hours"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - store team"
+        }
+      }
+    },
+    {
+      "id": "feebc2e5-43b2-5bf8-98c7-3c9deb6c55a5",
+      "name": "Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        840,
+        1330
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d92e2b82-07e4-532d-9ab5-436a3230c39f",
+              "leftValue": "={{ $json.data.approved }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "156830f6-007b-55b5-a980-6111567b57a1",
+      "name": "Approved changes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1060,
+        1220
+      ],
+      "parameters": {
+        "jsCode": "// After Approve: bigger price moves, case qty tags, and new products created as DRAFT (a person publishes them).\nconst o = $('Compare with store').first().json;\nconst LOC = 'gid://shopify/Location/' + ($vars.SHOPIFY_LOCATION_ID || 'EXAMPLE_LOCATION_ID');\nconst gid = (t, id) => `gid://shopify/${t}/${id}`;\nconst out = [];\nfor (const c of o.changes.filter(c => c.status === 'approval')) {\n  if (!c.store) {\n    out.push({ json: { kind: 'new draft', sku: c.sku,\n      query: 'mutation($input: ProductSetInput!) { productSet(synchronous: true, input: $input) { product { id status } userErrors { field message } } }',\n      variables: { input: { title: c.name, status: 'DRAFT', vendor: o.supplier,\n        tags: ['supplier:' + o.supplier, 'case:' + (c.newCase || 1), 'needs-photos'],\n        productOptions: [{ name: 'Title', values: [{ name: 'Default Title' }] }],\n        variants: [{ optionValues: [{ optionName: 'Title', name: 'Default Title' }], price: c.newPrice.toFixed(2),\n          inventoryItem: { sku: c.sku, cost: c.cost, tracked: true },\n          inventoryQuantities: [{ locationId: LOC, name: 'available', quantity: c.newStock || 0 }] }] } } } });\n    continue;\n  }\n  const caseChanged = c.newCase && c.oldCase && c.newCase !== c.oldCase;\n  const query = 'mutation($productId: ID!, $variants: [ProductVariantsBulkInput!]!' + (caseChanged ? ', $add: [String!]!, $remove: [String!]!' : '') + ') { '\n    + 'productVariantsBulkUpdate(productId: $productId, variants: $variants) { userErrors { field message } } '\n    + (caseChanged ? 'tagsRemove(id: $productId, tags: $remove) { userErrors { message } } tagsAdd(id: $productId, tags: $add) { userErrors { message } } ' : '')\n    + '}';\n  const variables = { productId: gid('Product', c.store.productId),\n    variants: [{ id: gid('ProductVariant', c.store.variantId), price: c.newPrice.toFixed(2) }] };\n  if (caseChanged) Object.assign(variables, { remove: [c.store.caseTag], add: ['case:' + c.newCase] });\n  out.push({ json: { kind: 'approved change', sku: c.sku, query, variables } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "5effb1af-7a08-5c68-b9ad-decea9b6da87",
+      "name": "Shopify: apply approved",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1280,
+        1220
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://{{ $vars.SHOPIFY_SHOP || 'example-pro-supply' }}.myshopify.com/admin/api/2025-01/graphql.json",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "shopifyAccessTokenApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: $json.query, variables: $json.variables }) }}",
+        "options": {}
+      },
+      "credentials": {
+        "shopifyAccessTokenApi": {
+          "id": "YOUR_SHOPIFYACCESSTOKENAPI_CREDENTIAL_ID",
+          "name": "Shopify - Example Pro Supply (custom app)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "0c246377-bb69-560a-9c32-69d3fdce8940",
+      "name": "Log rows: decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        1330
+      ],
+      "parameters": {
+        "jsCode": "// Log what the manager decided for every waiting line, and the CHECK lines that nobody applied.\n// Runs after the apply branch (v1 execution order goes top to bottom), so Shopify errors are visible here.\nconst o = $('Compare with store').first().json;\nconst approved = Boolean($('Ask manager: Approve / Hold').first().json.data?.approved);\nconst errors = approved && $('Shopify: apply approved').isExecuted\n  ? $('Shopify: apply approved').all().flatMap(i => Object.values(i.json.data || {}).flatMap(r => (r && r.userErrors) || [])).map(e => e.message)\n  : [];\nconst now = new Date().toISOString();\nreturn o.changes.filter(c => c.status === 'approval' || c.status === 'check').map(c => ({ json: {\n  time: now, supplier: o.supplier, file: o.fileName, sku: c.sku, old_price: c.oldPrice ?? '', new_price: c.newPrice ?? '',\n  cost: c.cost ?? '', old_stock: c.oldStock ?? '', new_stock: c.newStock ?? '',\n  status: c.status === 'check' ? 'not applied, check by hand' : approved ? (errors.length ? 'error' : c.store ? 'applied after approval' : 'draft created') : 'held by manager',\n  note: [c.approval.join('; '), errors.join('; ')].filter(Boolean).join(' | ') } }));"
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "c8a73a9d-9f40-580c-bbd5-6422e50c7bf3",
+      "name": "Log: decision",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1720,
+        1330
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Price sync (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Price sync log",
+          "cachedResultName": "Price sync log"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "813180ec-acd7-50ab-9503-e2192d4294c1",
+      "name": "Post: all applied",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1480,
+        990
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#pricing",
+          "cachedResultName": "#pricing"
+        },
+        "text": "=Price list from {{ $('Compare with store').first().json.supplier }}: {{ $('Compare with store').first().json.counts.applied }} change(s) applied, nothing waits.",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - store team"
+        }
+      }
+    },
+    {
+      "id": "c1254fe6-63c1-5adb-b3cc-2b49ed87b3d6",
+      "name": "1 - Read the price list",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        20
+      ],
+      "parameters": {
+        "content": "## 1 - Read the price list\nSupplier emails an Excel or CSV to prices@, or drops it in a Drive folder. Both doors end in one file and a supplier key.",
+        "width": 1140,
+        "height": 440
+      }
+    },
+    {
+      "id": "8b1283b2-1f11-5233-8800-34513ddb4eeb",
+      "name": "2 - Map the columns",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1140,
+        20
+      ],
+      "parameters": {
+        "content": "## 2 - Map the columns\nEvery supplier names columns differently. Same layout as last time -> saved map. New layout -> Claude maps headers to SKU, name, cost, stock, case qty; the map is saved for next time.",
+        "width": 1140,
+        "height": 560
+      }
+    },
+    {
+      "id": "b881965d-a9d9-5049-9c25-d81c65cbfa22",
+      "name": "3 - Price and compare",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        600
+      ],
+      "parameters": {
+        "content": "## 3 - Price and compare\nMarkup rule from the 'Pricing rules' tab, prices end in .99. Compared with Shopify by SKU. Price moves up to 5% and stock go live now; every change is written to the report.",
+        "width": 1800,
+        "height": 500
+      }
+    },
+    {
+      "id": "b68a6f9d-7cee-5f27-8fba-93e238ebb33d",
+      "name": "4 - Big changes wait for a person",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        360,
+        1120
+      ],
+      "parameters": {
+        "content": "## 4 - Big changes wait for a person\nSlack with Approve / Hold. Bigger price moves, case qty changes and new products (as drafts) only after Approve. Everything logged in Google Sheets.",
+        "width": 1560,
+        "height": 320
+      }
+    }
+  ],
+  "connections": {
+    "Price list by email": {
+      "main": [
+        [
+          {
+            "node": "Prepare file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Price list in Drive folder": {
+      "main": [
+        [
+          {
+            "node": "Download file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download file": {
+      "main": [
+        [
+          {
+            "node": "Prepare file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare file": {
+      "main": [
+        [
+          {
+            "node": "CSV file?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read CSV": {
+      "main": [
+        [
+          {
+            "node": "Collect rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Excel": {
+      "main": [
+        [
+          {
+            "node": "Collect rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect rows": {
+      "main": [
+        [
+          {
+            "node": "Saved column maps",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Saved column maps": {
+      "main": [
+        [
+          {
+            "node": "Pick column map",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick column map": {
+      "main": [
+        [
+          {
+            "node": "Known layout?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Map columns (AI)": {
+      "main": [
+        [
+          {
+            "node": "Save column map",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save column map": {
+      "main": [
+        [
+          {
+            "node": "Pricing rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pricing rules": {
+      "main": [
+        [
+          {
+            "node": "Apply column map and markup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply column map and markup": {
+      "main": [
+        [
+          {
+            "node": "Shopify products",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shopify products": {
+      "main": [
+        [
+          {
+            "node": "Compare with store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare with store": {
+      "main": [
+        [
+          {
+            "node": "Small changes",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Change report rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Small changes": {
+      "main": [
+        [
+          {
+            "node": "Shopify: apply small changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shopify: apply small changes": {
+      "main": [
+        [
+          {
+            "node": "Log rows: automatic",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log rows: automatic": {
+      "main": [
+        [
+          {
+            "node": "Log: automatic",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Change report rows": {
+      "main": [
+        [
+          {
+            "node": "Write change report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write change report": {
+      "main": [
+        [
+          {
+            "node": "Anything waiting?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summary for manager": {
+      "main": [
+        [
+          {
+            "node": "Ask manager: Approve / Hold",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask manager: Approve / Hold": {
+      "main": [
+        [
+          {
+            "node": "Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved changes": {
+      "main": [
+        [
+          {
+            "node": "Shopify: apply approved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log rows: decision": {
+      "main": [
+        [
+          {
+            "node": "Log: decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CSV file?": {
+      "main": [
+        [
+          {
+            "node": "Read CSV",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Read Excel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Known layout?": {
+      "main": [
+        [
+          {
+            "node": "Pricing rules",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Map columns (AI)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything waiting?": {
+      "main": [
+        [
+          {
+            "node": "Summary for manager",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Post: all applied",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved?": {
+      "main": [
+        [
+          {
+            "node": "Approved changes",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log rows: decision",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log rows: decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Map columns (AI)",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/New_York"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [],
+  "active": false
+}

@@ -1,0 +1,2450 @@
+{
+  "name": "Job done -> QuickBooks invoice + pay link -> reminders, reviews, memberships (demo, example data)",
+  "nodes": [
+    {
+      "id": "7fe2ddb4-6b00-5cc5-92d5-ab71d9b391a5",
+      "name": "Job form submitted",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "job-closed",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "webhookId": "PLACEHOLDER_WEBHOOK_ID_1"
+    },
+    {
+      "id": "97cc2e6e-d220-579f-97bf-a0c3c8286e83",
+      "name": "Normalize form",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Tally webhook -> one flat job record. Field labels are set in the form; Jotform / Google Forms map the same way.\n// Time on site is pre-filled in the form from the timesheet (Arrived / Done taps); the tech can only correct it with a comment.\nconst raw = $input.first().json;\nconst b = raw.body || raw;\nconst fields = (b.data && b.data.fields) || [];\nconst val = label => {\n  const f = fields.find(x => String(x.label).toLowerCase() === label.toLowerCase());\n  if (!f) return null;\n  if (Array.isArray(f.value) && Array.isArray(f.options))       // choice fields send option ids\n    return f.value.map(id => (f.options.find(o => o.id === id) || {}).text || id);\n  return f.value;\n};\n// service options are written \"CODE - name\", e.g. \"DRAIN-K - Drain clearing, kitchen\"\nconst services = (val('Services done') || []).map(s => String(s).split(' - ')[0].trim().toUpperCase());\n// materials come from the van stock list as \"SKU x qty\"\nconst matRaw = val('Materials used') || '';\nconst materials = (Array.isArray(matRaw) ? matRaw : String(matRaw).split(/\\n|;/))\n  .map(s => String(s).trim()).filter(Boolean)\n  .map(s => { const m = s.match(/^([A-Z0-9-]+)\\s*[x*]\\s*([\\d.]+)/i);\n              return m ? { sku: m[1].toUpperCase(), qty: Number(m[2]) } : { sku: s.toUpperCase(), qty: null }; });\nconst files = label => (val(label) || []).map(f => ({ url: f.url, name: f.name }));\nconst minutes = val('Time on site (min)');\nreturn [{ json: {\n  submissionId: (b.data && b.data.submissionId) || null,\n  submittedAt: (b.data && b.data.createdAt) || b.createdAt || null,\n  jobId: String(val('Job ID') || '').trim().toUpperCase(),\n  tech: val('Technician') || '',\n  services, materials,\n  formMinutes: minutes === null || minutes === '' ? null : Number(minutes),\n  timeComment: String(val('Time comment') || '').trim(),\n  photosBefore: files('Photos before'), photosAfter: files('Photos after'),\n  signature: files('Customer signature')[0] || null,\n} }];"
+      }
+    },
+    {
+      "id": "e30b705d-48ad-5afe-a32a-abbbb2347f01",
+      "name": "Job from schedule",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        440,
+        200
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Service desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Jobs",
+          "cachedResultName": "Jobs"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "job_id",
+              "lookupValue": "={{ $json.jobId }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "b6a7be3a-c6c6-5805-8bf9-96c211c0f2ed",
+      "name": "Timesheet for this job",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        660,
+        200
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Service desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Timesheet",
+          "cachedResultName": "Timesheet"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "job_id",
+              "lookupValue": "={{ $('Normalize form').first().json.jobId }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "72b84bfc-3e47-53c6-a834-6122ca277901",
+      "name": "Price list",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        880,
+        200
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Service desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Price list",
+          "cachedResultName": "Price list"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "775e74ec-70f4-5b54-a069-160e33d7bf27",
+      "name": "Check job",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Price every line from the price list; labor comes from the timesheet, not from the form.\n// Anything odd becomes a flag: the invoice is saved in QuickBooks but waits for the office.\nconst TIME_TOLERANCE_MIN = 15;   // form vs timesheet, minutes\nconst OVER_NORM = 1.25;          // on site longer than norm x 1.25 + 10 min -> flag\nconst STEP_H = 0.25;             // hourly labor billed in 15-minute steps\nconst f = $('Normalize form').first().json;\nconst job = $('Job from schedule').first().json || {};\nconst ts = $('Timesheet for this job').all().map(i => i.json).filter(r => r.job_id)[0] || null;\nconst price = Object.fromEntries($('Price list').all().map(i => [String(i.json.code).toUpperCase(), i.json]));\nconst num = v => (v === '' || v == null || isNaN(Number(v))) ? null : Number(v);\nconst r2 = n => Math.round(n * 100) / 100;\nconst flags = [], lines = [];\n\nif (!job.job_id) flags.push(`Job ${f.jobId} not found in the schedule`);\nconst siteMin = ts ? num(ts.minutes_on_site) : null;\nif (siteMin == null) flags.push('No timesheet record for this job (Arrived / Done not tapped)');\n\nlet norm = 0;\nfor (const c of f.services) {\n  const p = price[c];\n  if (!p) { flags.push(`Service ${c} is not in the price list`); lines.push({ kind: 'check', text: c, note: 'not in price list' }); continue; }\n  norm += num(p.norm_min) || 0;\n  const base = { kind: 'item', code: c, name: p.name, taxable: p.taxable === 'yes', qbItemId: String(p.qb_item_id) };\n  if (num(p.price) == null) { flags.push(`No price for \"${p.name}\"`); lines.push({ kind: 'check', text: p.name, note: 'no price in price list' }); continue; }\n  if (p.type === 'hourly') {\n    if (siteMin == null) { lines.push({ kind: 'check', text: p.name, note: 'no timesheet' }); continue; }\n    const hours = Math.ceil(siteMin / 60 / STEP_H - 1e-9) * STEP_H;\n    lines.push({ ...base, qty: hours, unit: 'h', rate: num(p.price), note: `timesheet ${siteMin} min` });\n  } else lines.push({ ...base, qty: 1, unit: '', rate: num(p.price) });\n}\nfor (const m of f.materials) {\n  const p = price[m.sku];\n  const label = p ? p.name : m.sku;\n  if (!p || num(p.price) == null) { flags.push(`No price for material \"${label}\"`); lines.push({ kind: 'check', text: `${label}${m.qty ? ' x ' + m.qty : ''}`, note: 'no price in price list' }); continue; }\n  if (m.qty == null || m.qty <= 0) { flags.push(`No quantity for \"${label}\"`); lines.push({ kind: 'check', text: label, note: 'no quantity' }); continue; }\n  lines.push({ kind: 'item', code: m.sku, name: p.name, qty: m.qty, unit: p.unit || '', rate: num(p.price), taxable: p.taxable === 'yes', qbItemId: String(p.qb_item_id) });\n}\nif (siteMin != null) {\n  if (norm && siteMin > norm * OVER_NORM + 10) flags.push(`On site ${siteMin} min, norm for these services ${norm} min`);\n  if (f.formMinutes != null) {\n    const diff = Math.abs(f.formMinutes - siteMin);\n    if (diff > TIME_TOLERANCE_MIN) flags.push(`Form says ${f.formMinutes} min, timesheet ${siteMin} min` + (f.timeComment ? ` - tech: \"${f.timeComment}\"` : ' - no comment'));\n    else if (diff > 0 && !f.timeComment) flags.push(`Time changed in the form without a comment (${siteMin} -> ${f.formMinutes} min)`);\n  }\n}\nif (!f.signature) flags.push('No customer signature');\nconst items = lines.filter(l => l.kind === 'item');\nreturn [{ json: { ...f, job, timesheet: ts, siteMin, norm, lines, flags,\n  subtotal: r2(items.reduce((s, l) => s + l.qty * l.rate, 0)),\n  taxableSubtotal: r2(items.filter(l => l.taxable).reduce((s, l) => s + l.qty * l.rate, 0)) } }];"
+      }
+    },
+    {
+      "id": "957ff056-0ec3-540d-a3dd-e2370b183290",
+      "name": "Build invoice",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// QuickBooks invoice with online card / ACH payment. Lines without a price go in as \"CHECK:\" text lines with no amount,\n// so a flagged invoice cannot be sent by accident. Sales tax: material lines TAX, labor and services NON\n// (QuickBooks automated sales tax works out the rate; which lines are taxable is a per-state setting in the price list).\nconst o = $('Check job').first().json;\nconst day = String((o.timesheet && o.timesheet.left) || o.submittedAt || '').slice(0, 10);\nconst Line = o.lines.map((l, i) => l.kind === 'item'\n  ? { LineNum: i + 1, DetailType: 'SalesItemLineDetail', Amount: Math.round(l.qty * l.rate * 100) / 100,\n      Description: l.name + (l.note ? ` (${l.note})` : ''),\n      SalesItemLineDetail: { ItemRef: { value: l.qbItemId }, Qty: l.qty, UnitPrice: l.rate,\n        TaxCodeRef: { value: l.taxable ? 'TAX' : 'NON' }, ServiceDate: day } }\n  : { LineNum: i + 1, DetailType: 'DescriptionOnly', Description: `CHECK: ${l.text} - ${l.note}` });\nconst flagsText = o.flags.map(x => `:warning: ${x}`).join('\\n');\nreturn [{ json: {\n  jobId: o.jobId, flags: o.flags,\n  invoice: {\n    CustomerRef: { value: String(o.job.qb_customer_id) },\n    BillEmail: { Address: o.job.email },\n    TxnDate: day,\n    AllowOnlineCreditCardPayment: true, AllowOnlineACHPayment: true,\n    Line,\n    CustomerMemo: { value: `Job ${o.jobId}, ${o.job.address}. Thank you for choosing Example Home Services.` },\n    PrivateNote: `Job ${o.jobId}, tech ${o.tech}, form ${o.submissionId}. Photos + signature: Drive /Jobs/${o.jobId}. Flags: ${o.flags.length}`,\n  },\n  officeText: `*Job ${o.jobId} - ${o.job.customer}* needs a look before the invoice goes out\\n${flagsText}\\n` +\n    `Timesheet ${o.siteMin ?? '?'} min, form ${o.formMinutes ?? '?'} min, norm ${o.norm} min.\\n` +\n    `The invoice is saved in QuickBooks, not sent. Add missing prices there, then press *Send invoice*.`,\n} }];"
+      }
+    },
+    {
+      "id": "09558c28-8ca8-5049-a593-3f42ae630347",
+      "name": "Create invoice",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://quickbooks.api.intuit.com/v3/company/{{ $vars.QB_REALM_ID || 'EXAMPLE_REALM_ID' }}/invoice?minorversion=75",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "quickBooksOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.invoice) }}"
+      },
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "id": "YOUR_QUICKBOOKSOAUTH2API_CREDENTIAL_ID",
+          "name": "QuickBooks Online"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "9cffe294-063a-5df0-8db6-9191b413f13e",
+      "name": "No flags?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1760,
+        160
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "05cbf114-f023-5b15-a351-64d21fc48e96",
+              "leftValue": "={{ $('Check job').first().json.flags.length }}",
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              },
+              "rightValue": 0
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "0e9d3ae6-b102-514e-a551-81303f7a48d7",
+      "name": "Ask office: Send / Hold",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1980,
+        260
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendAndWait",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#office",
+          "cachedResultName": "#office"
+        },
+        "message": "={{ $('Build invoice').first().json.officeText }}\nQuickBooks invoice {{ $('Create invoice').first().json.Invoice.DocNumber }}",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double",
+            "approveLabel": "Send invoice",
+            "disapproveLabel": "Hold"
+          }
+        },
+        "options": {
+          "limitWaitTime": {
+            "values": {
+              "limitType": "afterTimeInterval",
+              "resumeAmount": 24,
+              "resumeUnit": "hours"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - office"
+        }
+      }
+    },
+    {
+      "id": "5a1fe982-2fab-5d9a-a869-3ab204ae1447",
+      "name": "Send approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2200,
+        260
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "feaa2ce6-e7b0-541c-8e30-df04a69bf581",
+              "leftValue": "={{ $json.data.approved }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "ea85d310-68da-5052-a181-1026e02cf0d2",
+      "name": "Re-read invoice",
+      "type": "n8n-nodes-base.quickbooks",
+      "typeVersion": 1,
+      "position": [
+        2420,
+        200
+      ],
+      "parameters": {
+        "resource": "invoice",
+        "operation": "get",
+        "invoiceId": "={{ $('Create invoice').first().json.Invoice.Id }}"
+      },
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "id": "YOUR_QUICKBOOKSOAUTH2API_CREDENTIAL_ID",
+          "name": "QuickBooks Online"
+        }
+      }
+    },
+    {
+      "id": "63ee3224-9c4c-50bd-a58e-b25ec5505fc4",
+      "name": "CHECK lines left?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// After \"Send invoice\" in Slack: read the invoice again, the office may have fixed lines in QuickBooks.\nconst e = $input.first().json;\nconst left = (e.Line || []).filter(l => String(l.Description || '').startsWith('CHECK:')).map(l => l.Description);\nreturn [{ json: { invoiceId: String(e.Id), docNumber: e.DocNumber, checksLeft: left.length, left } }];"
+      }
+    },
+    {
+      "id": "d2aeee3e-ec29-5bd0-81d2-7e4ece2868fc",
+      "name": "All lines priced?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2860,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "185a4a49-9895-538d-ba28-1bf229879670",
+              "leftValue": "={{ $json.checksLeft }}",
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              },
+              "rightValue": 0
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "64411767-2857-5b2c-be05-50ac68327bc3",
+      "name": "Task: lines to fix",
+      "type": "n8n-nodes-base.asana",
+      "typeVersion": 1,
+      "position": [
+        3080,
+        320
+      ],
+      "parameters": {
+        "resource": "task",
+        "operation": "create",
+        "workspace": "EXAMPLE_WORKSPACE_ID",
+        "name": "=Invoice {{ $json.docNumber }} - lines still without price",
+        "otherProperties": {
+          "notes": "={{ $json.left.join('\\n') }}",
+          "projects": [
+            "EXAMPLE_PROJECT_ID"
+          ]
+        }
+      },
+      "credentials": {
+        "asanaApi": {
+          "id": "YOUR_ASANAAPI_CREDENTIAL_ID",
+          "name": "Asana"
+        }
+      }
+    },
+    {
+      "id": "b18db97f-108e-5ada-a049-9ee82b386e4d",
+      "name": "Task: invoice on hold",
+      "type": "n8n-nodes-base.asana",
+      "typeVersion": 1,
+      "position": [
+        2420,
+        380
+      ],
+      "parameters": {
+        "resource": "task",
+        "operation": "create",
+        "workspace": "EXAMPLE_WORKSPACE_ID",
+        "name": "=Invoice on hold - job {{ $('Build invoice').first().json.jobId }}",
+        "otherProperties": {
+          "notes": "={{ $('Build invoice').first().json.officeText }}",
+          "projects": [
+            "EXAMPLE_PROJECT_ID"
+          ]
+        }
+      },
+      "credentials": {
+        "asanaApi": {
+          "id": "YOUR_ASANAAPI_CREDENTIAL_ID",
+          "name": "Asana"
+        }
+      }
+    },
+    {
+      "id": "b74cd95e-106b-5609-af17-bc97a2246843",
+      "name": "Get pay link",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://quickbooks.api.intuit.com/v3/company/{{ $vars.QB_REALM_ID || 'EXAMPLE_REALM_ID' }}/invoice/{{ $('Create invoice').first().json.Invoice.Id }}?include=invoiceLink&minorversion=75",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "quickBooksOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "id": "YOUR_QUICKBOOKSOAUTH2API_CREDENTIAL_ID",
+          "name": "QuickBooks Online"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "bb919a5e-fc51-5565-9ec0-fa301e338bde",
+      "name": "Email invoice + PDF",
+      "type": "n8n-nodes-base.quickbooks",
+      "typeVersion": 1,
+      "position": [
+        2200,
+        0
+      ],
+      "parameters": {
+        "resource": "invoice",
+        "operation": "send",
+        "invoiceId": "={{ $json.Invoice.Id }}",
+        "email": "={{ $('Check job').first().json.job.email }}"
+      },
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "id": "YOUR_QUICKBOOKSOAUTH2API_CREDENTIAL_ID",
+          "name": "QuickBooks Online"
+        }
+      }
+    },
+    {
+      "id": "d42bf453-ec61-5b4b-a3be-c50ece296ab8",
+      "name": "SMS: pay link",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        2420,
+        0
+      ],
+      "parameters": {
+        "from": "={{ $vars.TWILIO_FROM || '+15550100100' }}",
+        "to": "={{ $('Check job').first().json.job.phone }}",
+        "message": "=Hi {{ $('Check job').first().json.job.first_name }}, thanks for having Example Home Services today. Invoice {{ $('Get pay link').first().json.Invoice.DocNumber }}, ${{ Number($('Get pay link').first().json.Invoice.TotalAmt).toFixed(2) }}: {{ $('Get pay link').first().json.Invoice.InvoiceLink }} (PDF is in your email)."
+      },
+      "credentials": {
+        "twilioApi": {
+          "id": "YOUR_TWILIOAPI_CREDENTIAL_ID",
+          "name": "Twilio - office number"
+        }
+      }
+    },
+    {
+      "id": "05fe09f9-4203-5063-a0a2-2eedb2387798",
+      "name": "Invoice row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// One row per invoice in the \"Invoices\" tab: the morning reminder run works from it.\nconst inv = $('Get pay link').first().json.Invoice;\nconst o = $('Check job').first().json;\nreturn [{ json: {\n  invoice_id: String(inv.Id), doc_number: inv.DocNumber, kind: 'job', job_id: o.jobId, member_id: '',\n  customer: o.job.customer, first_name: o.job.first_name, email: o.job.email, phone: o.job.phone,\n  total: inv.TotalAmt, sent_date: inv.TxnDate, stage: 0, status: 'open', pay_link: inv.InvoiceLink,\n} }];"
+      }
+    },
+    {
+      "id": "c5554079-53de-5089-934e-2c504332aba6",
+      "name": "Log invoice",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2860,
+        0
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Service desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Invoices",
+          "cachedResultName": "Invoices"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "invoice_id": "={{ $json.invoice_id }}",
+            "doc_number": "={{ $json.doc_number }}",
+            "kind": "={{ $json.kind }}",
+            "job_id": "={{ $json.job_id }}",
+            "member_id": "={{ $json.member_id }}",
+            "customer": "={{ $json.customer }}",
+            "first_name": "={{ $json.first_name }}",
+            "email": "={{ $json.email }}",
+            "phone": "={{ $json.phone }}",
+            "total": "={{ $json.total }}",
+            "sent_date": "={{ $json.sent_date }}",
+            "stage": "={{ $json.stage }}",
+            "status": "={{ $json.status }}",
+            "pay_link": "={{ $json.pay_link }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "invoice_id",
+              "displayName": "invoice_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "doc_number",
+              "displayName": "doc_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "kind",
+              "displayName": "kind",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "job_id",
+              "displayName": "job_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "member_id",
+              "displayName": "member_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "customer",
+              "displayName": "customer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "first_name",
+              "displayName": "first_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "phone",
+              "displayName": "phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "total",
+              "displayName": "total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "sent_date",
+              "displayName": "sent_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "stage",
+              "displayName": "stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "pay_link",
+              "displayName": "pay_link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "015f70a0-e739-524d-bbeb-882ce76f1239",
+      "name": "Post: job invoiced",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        3080,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#jobs",
+          "cachedResultName": "#jobs"
+        },
+        "text": "=:white_check_mark: Job {{ $json.job_id }} - invoice {{ $json.doc_number }} for ${{ Number($json.total).toFixed(2) }} sent to {{ $json.customer }} (email + SMS)",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - office"
+        }
+      }
+    },
+    {
+      "id": "40393a21-a173-54a5-9632-6e6a07627042",
+      "name": "Van stock",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        440,
+        420
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Service desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Van stock",
+          "cachedResultName": "Van stock"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "van",
+              "lookupValue": "={{ $('Check job').first().json.job.van }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "a933c316-22e3-573b-ab17-e13b3a36f8a8",
+      "name": "Write off materials",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        420
+      ],
+      "parameters": {
+        "jsCode": "// Write off what the tech used from this van's stock. Runs for every submitted job, flagged or not.\nconst o = $('Check job').first().json;\nconst stock = $input.all().map(i => i.json).filter(r => r.sku);\nconst out = [];\nfor (const m of o.materials) {\n  const row = stock.find(r => String(r.sku).toUpperCase() === m.sku);\n  if (!row || m.qty == null) continue;\n  out.push({ json: { key: row.key, van: row.van, sku: row.sku, name: row.name, qty: Number(row.qty) - m.qty,\n    min_qty: Number(row.min_qty), last_job: o.jobId, updated: o.submittedAt } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "39cf40cd-7e27-5834-a738-e8b918b95363",
+      "name": "Update van stock",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        880,
+        340
+      ],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Service desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Van stock",
+          "cachedResultName": "Van stock"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "key": "={{ $json.key }}",
+            "qty": "={{ $json.qty }}",
+            "last_job": "={{ $json.last_job }}",
+            "updated": "={{ $json.updated }}"
+          },
+          "matchingColumns": [
+            "key"
+          ],
+          "schema": [
+            {
+              "id": "key",
+              "displayName": "key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "qty",
+              "displayName": "qty",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_job",
+              "displayName": "last_job",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "updated",
+              "displayName": "updated",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "5e5b9d2a-6b27-55c3-8d74-d1dfcdd3d6db",
+      "name": "Below minimum?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        470
+      ],
+      "parameters": {
+        "jsCode": "// Below minimum after this job -> one message for the warehouse. Nothing low -> branch stops here.\nconst low = $input.all().map(i => i.json).filter(r => r.qty < r.min_qty);\nif (!low.length) return [];\nreturn [{ json: { text: `:truck: Restock ${low[0].van} before the next shift:\\n` +\n  low.map(r => `• ${r.name} (${r.sku}): ${r.qty} left, keep ${r.min_qty}`).join('\\n') } }];"
+      }
+    },
+    {
+      "id": "6ea4143f-005a-5bda-b20a-977839f45ecf",
+      "name": "Post: restock van",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1100,
+        470
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#warehouse",
+          "cachedResultName": "#warehouse"
+        },
+        "text": "={{ $json.text }}",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - office"
+        }
+      }
+    },
+    {
+      "id": "4d7e0dfd-71c8-515c-b2fc-7b9520907de2",
+      "name": "Photos and signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        650
+      ],
+      "parameters": {
+        "jsCode": "// Before / after photos and the signature go to the job's folder in Drive; the invoice note points there.\nconst o = $('Normalize form').first().json;\nconst all = [\n  ...o.photosBefore.map((f, i) => ({ ...f, fileName: `${o.jobId}-before-${i + 1}.jpg` })),\n  ...o.photosAfter.map((f, i) => ({ ...f, fileName: `${o.jobId}-after-${i + 1}.jpg` })),\n  ...(o.signature ? [{ ...o.signature, fileName: `${o.jobId}-signature.png` }] : []),\n];\nreturn all.filter(f => f.url).map(f => ({ json: f }));"
+      }
+    },
+    {
+      "id": "eacf5ddc-7dd4-50ed-921c-c561f86d3173",
+      "name": "Download file",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        650
+      ],
+      "parameters": {
+        "url": "={{ $json.url }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "cea4ced4-f68a-5ffe-bbf2-ca74a8810706",
+      "name": "Save to job folder",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        880,
+        650
+      ],
+      "parameters": {
+        "resource": "file",
+        "operation": "upload",
+        "name": "={{ $('Photos and signature').item.json.fileName }}",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_JOBS_FOLDER_ID"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "YOUR_GOOGLEDRIVEOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Drive"
+        }
+      }
+    },
+    {
+      "id": "d9ddeb2d-4c11-5061-8702-27fe453f6649",
+      "name": "Every morning 9:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        1000
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "98a540bc-e71a-5fd5-9dbf-0331749992db",
+      "name": "Open invoices",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        220,
+        1000
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Service desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Invoices",
+          "cachedResultName": "Invoices"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "status",
+              "lookupValue": "open"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "6fcc56e2-00e0-5780-b938-24c89a1db2f7",
+      "name": "Invoice in QuickBooks",
+      "type": "n8n-nodes-base.quickbooks",
+      "typeVersion": 1,
+      "position": [
+        440,
+        1000
+      ],
+      "parameters": {
+        "resource": "invoice",
+        "operation": "get",
+        "invoiceId": "={{ $json.invoice_id }}"
+      },
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "id": "YOUR_QUICKBOOKSOAUTH2API_CREDENTIAL_ID",
+          "name": "QuickBooks Online"
+        }
+      }
+    },
+    {
+      "id": "a7cbe349-8cfd-52f7-aff6-1c82f381b67b",
+      "name": "Remind, stop or thank",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        1000
+      ],
+      "parameters": {
+        "jsCode": "// Every morning: reminder at +3 / +7 / +14 days after the invoice; paid in QuickBooks -> reminders stop, thank-you + review request.\nconst STAGES = [3, 7, 14];\nconst today = String($('Every morning 9:00').first().json.timestamp).slice(0, 10);\nconst rows = $('Open invoices').all().map(i => i.json).filter(r => r.invoice_id);\nconst qb = Object.fromEntries($input.all().map(i => [String(i.json.Id), i.json]));\nconst days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);\nconst out = [];\nfor (const r of rows) {\n  const inv = qb[String(r.invoice_id)];\n  if (!inv) continue;\n  const base = { invoice_id: String(r.invoice_id), doc_number: r.doc_number, customer: r.customer, first_name: r.first_name,\n    phone: r.phone, email: r.email, pay_link: r.pay_link, balance: Number(inv.Balance).toFixed(2) };\n  if (Number(inv.Balance) <= 0) {\n    out.push({ json: { ...base, action: 'thank', status: 'paid', paid_seen: today, review_sent: today } });\n    continue;\n  }\n  const age = days(r.sent_date, today);\n  const due = STAGES.filter(s => age >= s && s > Number(r.stage || 0)).pop();\n  if (!due) continue;\n  out.push({ json: { ...base, age, stage: due, last_reminder: today, action: due === 14 ? 'final' : 'remind' } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "5d3fe96b-065b-5c1f-8ef2-d58c1c6bc6c9",
+      "name": "What to do",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        880,
+        1000
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "ab197c2c-be45-5157-9615-ff88c503d028",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "remind",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "remind"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "6ae9a421-5aa8-569e-92bf-6b364cc5a293",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "final",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "final"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "24c9ff87-e45d-5050-855d-68374c97a28b",
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "thank",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "thank"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d8b2ac2a-3b05-55f8-a5b5-410a5932b4f6",
+      "name": "Resend invoice",
+      "type": "n8n-nodes-base.quickbooks",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        900
+      ],
+      "parameters": {
+        "resource": "invoice",
+        "operation": "send",
+        "invoiceId": "={{ $json.invoice_id }}",
+        "email": "={{ $json.email }}"
+      },
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "id": "YOUR_QUICKBOOKSOAUTH2API_CREDENTIAL_ID",
+          "name": "QuickBooks Online"
+        }
+      }
+    },
+    {
+      "id": "f144cc46-97ba-5d0b-8f75-df2285ee7af2",
+      "name": "SMS: reminder",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1320,
+        900
+      ],
+      "parameters": {
+        "from": "={{ $vars.TWILIO_FROM || '+15550100100' }}",
+        "to": "={{ $('Remind, stop or thank').item.json.phone }}",
+        "message": "=Hi {{ $('Remind, stop or thank').item.json.first_name }}, a friendly reminder from Example Home Services: invoice {{ $('Remind, stop or thank').item.json.doc_number }}, ${{ $('Remind, stop or thank').item.json.balance }} is still open. Pay online: {{ $('Remind, stop or thank').item.json.pay_link }}. Already paid? Please ignore this."
+      },
+      "credentials": {
+        "twilioApi": {
+          "id": "YOUR_TWILIOAPI_CREDENTIAL_ID",
+          "name": "Twilio - office number"
+        }
+      }
+    },
+    {
+      "id": "7dd956ea-f22c-5da4-b9bf-9652a5574509",
+      "name": "Mark reminder sent",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1540,
+        900
+      ],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Service desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Invoices",
+          "cachedResultName": "Invoices"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "invoice_id": "={{ $('Remind, stop or thank').item.json.invoice_id }}",
+            "stage": "={{ $('Remind, stop or thank').item.json.stage }}",
+            "last_reminder": "={{ $('Remind, stop or thank').item.json.last_reminder }}"
+          },
+          "matchingColumns": [
+            "invoice_id"
+          ],
+          "schema": [
+            {
+              "id": "invoice_id",
+              "displayName": "invoice_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "stage",
+              "displayName": "stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_reminder",
+              "displayName": "last_reminder",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "eb6d6a71-241a-52c9-8ae8-8128b6ca8bfe",
+      "name": "Post: call this customer",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1100,
+        1060
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#office",
+          "cachedResultName": "#office"
+        },
+        "text": "=:telephone_receiver: Invoice {{ $json.doc_number }} ({{ $json.customer }}, ${{ $json.balance }}) is {{ $json.age }} days unpaid after 3 reminders. A call works better than a 4th text.",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - office"
+        }
+      }
+    },
+    {
+      "id": "4bab293f-d311-5216-aa6b-66f3c6c42825",
+      "name": "SMS: thanks + review",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        1220
+      ],
+      "parameters": {
+        "from": "={{ $vars.TWILIO_FROM || '+15550100100' }}",
+        "to": "={{ $json.phone }}",
+        "message": "=Thank you, {{ $json.first_name }} - payment for invoice {{ $json.doc_number }} received. If we did a good job, a short Google review helps a local team a lot: https://g.page/r/EXAMPLE_REVIEW_ID/review"
+      },
+      "credentials": {
+        "twilioApi": {
+          "id": "YOUR_TWILIOAPI_CREDENTIAL_ID",
+          "name": "Twilio - office number"
+        }
+      }
+    },
+    {
+      "id": "f6a21351-5e25-5b00-bb3c-d3d944e4a650",
+      "name": "Email: review request",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1320,
+        1220
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $('Remind, stop or thank').item.json.email }}",
+        "subject": "=Thank you - payment received for invoice {{ $('Remind, stop or thank').item.json.doc_number }}",
+        "emailType": "text",
+        "message": "=Hi {{ $('Remind, stop or thank').item.json.first_name }},\n\nWe got your payment, thank you. If you have a minute, a short review on Google helps other homeowners find us:\nhttps://g.page/r/EXAMPLE_REVIEW_ID/review\n\nExample Home Services",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_GMAILOAUTH2_CREDENTIAL_ID",
+          "name": "Gmail - office@"
+        }
+      }
+    },
+    {
+      "id": "ab6bb033-de06-5a32-aad9-2ffb7372bcd5",
+      "name": "Mark paid",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1540,
+        1220
+      ],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Service desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Invoices",
+          "cachedResultName": "Invoices"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "invoice_id": "={{ $('Remind, stop or thank').item.json.invoice_id }}",
+            "status": "={{ $('Remind, stop or thank').item.json.status }}",
+            "paid_seen": "={{ $('Remind, stop or thank').item.json.paid_seen }}",
+            "review_sent": "={{ $('Remind, stop or thank').item.json.review_sent }}"
+          },
+          "matchingColumns": [
+            "invoice_id"
+          ],
+          "schema": [
+            {
+              "id": "invoice_id",
+              "displayName": "invoice_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "paid_seen",
+              "displayName": "paid_seen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "review_sent",
+              "displayName": "review_sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "6d76134f-a209-569c-a15d-7167aaaea2a8",
+      "name": "1st of month 7:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        1980,
+        1000
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "months",
+              "monthsInterval": 1,
+              "triggerAtDayOfMonth": 1,
+              "triggerAtHour": 7
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "095ff4b5-5ac4-5bfd-86e4-0ecf0374add5",
+      "name": "Active memberships",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2200,
+        1000
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Service desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Memberships",
+          "cachedResultName": "Memberships"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "status",
+              "lookupValue": "active"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "b1ef5f31-810d-5bf2-8531-44eb58cc2034",
+      "name": "Plans due this period",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        1000
+      ],
+      "parameters": {
+        "jsCode": "// Membership customers: an invoice on their cycle (monthly / quarterly / yearly), nobody has to remember.\nconst today = String($('1st of month 7:00').first().json.timestamp).slice(0, 10);\nconst STEP = { monthly: 1, quarterly: 3, yearly: 12 };\nconst addMonths = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCMonth(x.getUTCMonth() + n); return x.toISOString().slice(0, 10); };\nreturn $input.all().map(i => i.json)\n  .filter(m => m.member_id && m.next_bill_date && m.next_bill_date <= today && STEP[m.cycle])\n  .map(m => { const next = addMonths(m.next_bill_date, STEP[m.cycle]);\n    return { json: { ...m, next_bill_date: next, invoice: {\n      CustomerRef: { value: String(m.qb_customer_id) }, BillEmail: { Address: m.email }, TxnDate: today,\n      AllowOnlineCreditCardPayment: true, AllowOnlineACHPayment: true,\n      Line: [{ LineNum: 1, DetailType: 'SalesItemLineDetail', Amount: Number(m.price),\n        Description: `${m.plan} - ${m.cycle} membership, ${m.next_bill_date} to ${next}`,\n        SalesItemLineDetail: { ItemRef: { value: String(m.qb_item_id) }, Qty: 1, UnitPrice: Number(m.price), TaxCodeRef: { value: 'NON' } } }],\n      CustomerMemo: { value: 'Your Example Home Services membership. Thank you for staying with us.' },\n      PrivateNote: `Membership ${m.member_id}, auto-invoice`,\n    } } }; });"
+      }
+    },
+    {
+      "id": "a34ba411-469b-5c8f-80e9-1d3c81864618",
+      "name": "Create membership invoice",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        1000
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://quickbooks.api.intuit.com/v3/company/{{ $vars.QB_REALM_ID || 'EXAMPLE_REALM_ID' }}/invoice?minorversion=75",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "quickBooksOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.invoice) }}"
+      },
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "id": "YOUR_QUICKBOOKSOAUTH2API_CREDENTIAL_ID",
+          "name": "QuickBooks Online"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "528f9d47-01e9-5f24-a031-789a7d98cca9",
+      "name": "Membership pay link",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2860,
+        1000
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://quickbooks.api.intuit.com/v3/company/{{ $vars.QB_REALM_ID || 'EXAMPLE_REALM_ID' }}/invoice/{{ $json.Invoice.Id }}?include=invoiceLink&minorversion=75",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "quickBooksOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "id": "YOUR_QUICKBOOKSOAUTH2API_CREDENTIAL_ID",
+          "name": "QuickBooks Online"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "0b6b34b4-565e-518c-a989-41fb8a749d57",
+      "name": "Email membership invoice",
+      "type": "n8n-nodes-base.quickbooks",
+      "typeVersion": 1,
+      "position": [
+        3080,
+        1000
+      ],
+      "parameters": {
+        "resource": "invoice",
+        "operation": "send",
+        "invoiceId": "={{ $json.Invoice.Id }}",
+        "email": "={{ $json.Invoice.BillEmail.Address }}"
+      },
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "id": "YOUR_QUICKBOOKSOAUTH2API_CREDENTIAL_ID",
+          "name": "QuickBooks Online"
+        }
+      }
+    },
+    {
+      "id": "ca04d93d-4bea-5b12-babd-360b201ae931",
+      "name": "Membership rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        1200
+      ],
+      "parameters": {
+        "jsCode": "// Pair each plan with its new invoice: move the next bill date, and log the invoice so reminders work for it too.\nconst plans = $('Plans due this period').all().map(i => i.json);\nconst links = $('Membership pay link').all().map(i => i.json.Invoice);\nreturn plans.map((m, i) => { const inv = links[i]; return { json: {\n  member_id: m.member_id, next_bill_date: m.next_bill_date, last_invoice: inv.DocNumber,\n  invoice_id: String(inv.Id), doc_number: inv.DocNumber, kind: 'membership', job_id: '',\n  customer: m.customer, first_name: m.first_name, email: m.email, phone: m.phone,\n  total: inv.TotalAmt, sent_date: inv.TxnDate, stage: 0, status: 'open', pay_link: inv.InvoiceLink,\n} }; });"
+      }
+    },
+    {
+      "id": "38aa6c25-e46c-5997-a420-3445b655ec2d",
+      "name": "Move next bill date",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2860,
+        1140
+      ],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Service desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Memberships",
+          "cachedResultName": "Memberships"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "member_id": "={{ $json.member_id }}",
+            "next_bill_date": "={{ $json.next_bill_date }}",
+            "last_invoice": "={{ $json.last_invoice }}"
+          },
+          "matchingColumns": [
+            "member_id"
+          ],
+          "schema": [
+            {
+              "id": "member_id",
+              "displayName": "member_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "next_bill_date",
+              "displayName": "next_bill_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "last_invoice",
+              "displayName": "last_invoice",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "ab7ec6a3-924e-5428-a36d-122d56d592b8",
+      "name": "Log membership invoice",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2860,
+        1280
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Service desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Invoices",
+          "cachedResultName": "Invoices"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "invoice_id": "={{ $json.invoice_id }}",
+            "doc_number": "={{ $json.doc_number }}",
+            "kind": "={{ $json.kind }}",
+            "job_id": "={{ $json.job_id }}",
+            "member_id": "={{ $json.member_id }}",
+            "customer": "={{ $json.customer }}",
+            "first_name": "={{ $json.first_name }}",
+            "email": "={{ $json.email }}",
+            "phone": "={{ $json.phone }}",
+            "total": "={{ $json.total }}",
+            "sent_date": "={{ $json.sent_date }}",
+            "stage": "={{ $json.stage }}",
+            "status": "={{ $json.status }}",
+            "pay_link": "={{ $json.pay_link }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "invoice_id",
+              "displayName": "invoice_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "doc_number",
+              "displayName": "doc_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "kind",
+              "displayName": "kind",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "job_id",
+              "displayName": "job_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "member_id",
+              "displayName": "member_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "customer",
+              "displayName": "customer",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "first_name",
+              "displayName": "first_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "phone",
+              "displayName": "phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "total",
+              "displayName": "total",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "sent_date",
+              "displayName": "sent_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "stage",
+              "displayName": "stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "pay_link",
+              "displayName": "pay_link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "05a1be60-1302-5040-800f-22532b9e8027",
+      "name": "1 - Tech closes the job on the phone",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        40
+      ],
+      "parameters": {
+        "content": "## 1 - Tech closes the job on the phone\nShort form: job, services from the list, materials from the van, before/after photos, signature. Time on site comes from the timesheet (Arrived / Done taps) and can only be corrected with a comment. Prices from the price list, labor from the timesheet. Flags: no price, over the norm, form vs timesheet > 15 min, no signature. Van stock written off, restock alert; photos to Drive.",
+        "width": 1260,
+        "height": 740
+      }
+    },
+    {
+      "id": "7b1747f5-0d56-567a-9c5b-02bd9d435eb5",
+      "name": "2 - Invoice, payment link, SMS",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1240,
+        -160
+      ],
+      "parameters": {
+        "content": "## 2 - Invoice, payment link, SMS\nQuickBooks invoice with online card / ACH payment. No flags -> pay link, QuickBooks emails the PDF, SMS with the link, row for reminders. Flags -> invoice saved, not sent; office gets Send / Hold in Slack and the invoice goes out only when no line is left without a price.",
+        "width": 2060,
+        "height": 640
+      }
+    },
+    {
+      "id": "a8ac6ffe-48fe-5252-b84f-78ad3c7d4acc",
+      "name": "3 - Reminders stop when paid",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        840
+      ],
+      "parameters": {
+        "content": "## 3 - Reminders stop when paid\nEvery morning: open invoices checked in QuickBooks. +3 / +7 / +14 days -> reminder email + SMS; after +14 the office is told to call. Paid -> reminders stop, thank-you SMS and email with the Google review link.",
+        "width": 1800,
+        "height": 560
+      }
+    },
+    {
+      "id": "1c4d94c7-f00e-5378-83e2-841b38259db8",
+      "name": "4 - Members billed on their cycle",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1940,
+        840
+      ],
+      "parameters": {
+        "content": "## 4 - Members billed on their cycle\n1st of the month: active memberships due this period (monthly / quarterly / yearly) get an invoice with a pay link; next bill date moves on, invoice joins the reminder list.",
+        "width": 1360,
+        "height": 560
+      }
+    }
+  ],
+  "connections": {
+    "Job form submitted": {
+      "main": [
+        [
+          {
+            "node": "Normalize form",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize form": {
+      "main": [
+        [
+          {
+            "node": "Job from schedule",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Job from schedule": {
+      "main": [
+        [
+          {
+            "node": "Timesheet for this job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Timesheet for this job": {
+      "main": [
+        [
+          {
+            "node": "Price list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Price list": {
+      "main": [
+        [
+          {
+            "node": "Check job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check job": {
+      "main": [
+        [
+          {
+            "node": "Build invoice",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Van stock",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Photos and signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build invoice": {
+      "main": [
+        [
+          {
+            "node": "Create invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create invoice": {
+      "main": [
+        [
+          {
+            "node": "No flags?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask office: Send / Hold": {
+      "main": [
+        [
+          {
+            "node": "Send approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Re-read invoice": {
+      "main": [
+        [
+          {
+            "node": "CHECK lines left?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CHECK lines left?": {
+      "main": [
+        [
+          {
+            "node": "All lines priced?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get pay link": {
+      "main": [
+        [
+          {
+            "node": "Email invoice + PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email invoice + PDF": {
+      "main": [
+        [
+          {
+            "node": "SMS: pay link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SMS: pay link": {
+      "main": [
+        [
+          {
+            "node": "Invoice row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Invoice row": {
+      "main": [
+        [
+          {
+            "node": "Log invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log invoice": {
+      "main": [
+        [
+          {
+            "node": "Post: job invoiced",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Van stock": {
+      "main": [
+        [
+          {
+            "node": "Write off materials",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write off materials": {
+      "main": [
+        [
+          {
+            "node": "Update van stock",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Below minimum?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Below minimum?": {
+      "main": [
+        [
+          {
+            "node": "Post: restock van",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Photos and signature": {
+      "main": [
+        [
+          {
+            "node": "Download file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download file": {
+      "main": [
+        [
+          {
+            "node": "Save to job folder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every morning 9:00": {
+      "main": [
+        [
+          {
+            "node": "Open invoices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open invoices": {
+      "main": [
+        [
+          {
+            "node": "Invoice in QuickBooks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Invoice in QuickBooks": {
+      "main": [
+        [
+          {
+            "node": "Remind, stop or thank",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remind, stop or thank": {
+      "main": [
+        [
+          {
+            "node": "What to do",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resend invoice": {
+      "main": [
+        [
+          {
+            "node": "SMS: reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SMS: reminder": {
+      "main": [
+        [
+          {
+            "node": "Mark reminder sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SMS: thanks + review": {
+      "main": [
+        [
+          {
+            "node": "Email: review request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email: review request": {
+      "main": [
+        [
+          {
+            "node": "Mark paid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1st of month 7:00": {
+      "main": [
+        [
+          {
+            "node": "Active memberships",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Active memberships": {
+      "main": [
+        [
+          {
+            "node": "Plans due this period",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plans due this period": {
+      "main": [
+        [
+          {
+            "node": "Create membership invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create membership invoice": {
+      "main": [
+        [
+          {
+            "node": "Membership pay link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Membership pay link": {
+      "main": [
+        [
+          {
+            "node": "Email membership invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email membership invoice": {
+      "main": [
+        [
+          {
+            "node": "Membership rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Membership rows": {
+      "main": [
+        [
+          {
+            "node": "Move next bill date",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log membership invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "No flags?": {
+      "main": [
+        [
+          {
+            "node": "Get pay link",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ask office: Send / Hold",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send approved?": {
+      "main": [
+        [
+          {
+            "node": "Re-read invoice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Task: invoice on hold",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "All lines priced?": {
+      "main": [
+        [
+          {
+            "node": "Get pay link",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Task: lines to fix",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "What to do": {
+      "main": [
+        [
+          {
+            "node": "Resend invoice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Resend invoice",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Post: call this customer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "SMS: thanks + review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Chicago"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [],
+  "active": false
+}

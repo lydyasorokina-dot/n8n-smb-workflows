@@ -1,0 +1,1012 @@
+{
+  "name": "Order email -> QuickBooks draft -> Approve (demo, example data)",
+  "nodes": [
+    {
+      "id": "421f5464-5cc2-5e39-96a0-44a1ba3e8cbe",
+      "name": "New order email",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "to:orders@example-wholesale.com -from:me",
+          "readStatus": "unread"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YOUR_GMAILOAUTH2_CREDENTIAL_ID",
+          "name": "Gmail - orders@ inbox"
+        }
+      }
+    },
+    {
+      "id": "e73129e1-4fbb-57dc-aa80-e7aa58072d49",
+      "name": "Clean email text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Keep only what the customer wrote: drop quoted replies and signatures.\nconst m = $input.first().json;\nlet text = String(m.text || m.snippet || '');\ntext = text.split(/\\n(?:On .+wrote:|-{2,}\\s*Original Message|From: )/)[0];\ntext = text.split(/\\n(?:--\\s*\\n|Sent from my |Best,|Thanks,|Cheers,)/)[0].trim();\nconst from = (m.from && m.from.value && m.from.value[0]) || {};\nreturn [{ json: {\n  messageId: m.id, threadId: m.threadId, subject: m.subject || '',\n  fromEmail: String(from.address || '').toLowerCase(), fromName: from.name || '',\n  receivedAt: m.date || new Date().toISOString(), text,\n} }];"
+      }
+    },
+    {
+      "id": "01edd0e9-dcb9-5891-b71e-171531339d9a",
+      "name": "Extract order lines",
+      "type": "@n8n/n8n-nodes-langchain.informationExtractor",
+      "typeVersion": 1.2,
+      "position": [
+        440,
+        200
+      ],
+      "parameters": {
+        "text": "={{ $json.text }}",
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"lines\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"phrase\": {\n            \"type\": \"string\",\n            \"description\": \"exact words from the email for this line\"\n          },\n          \"product\": {\n            \"type\": [\n              \"string\",\n              \"null\"\n            ],\n            \"description\": \"product as written, null for 'same as last time'\"\n          },\n          \"size\": {\n            \"type\": [\n              \"string\",\n              \"null\"\n            ],\n            \"description\": \"size, e.g. L, 2.5 mm, 125 mm\"\n          },\n          \"qty\": {\n            \"type\": [\n              \"number\",\n              \"null\"\n            ]\n          },\n          \"unit\": {\n            \"type\": [\n              \"string\",\n              \"null\"\n            ],\n            \"description\": \"box, pack, roll, bottle, piece\"\n          },\n          \"reference\": {\n            \"type\": \"string\",\n            \"enum\": [\n              \"none\",\n              \"same_as_last_time\",\n              \"earlier_order\"\n            ]\n          },\n          \"reference_month\": {\n            \"type\": [\n              \"string\",\n              \"null\"\n            ],\n            \"description\": \"month name if the customer points to an earlier order\"\n          },\n          \"confidence\": {\n            \"type\": \"number\",\n            \"description\": \"0..1, how sure the line is read right\"\n          }\n        },\n        \"required\": [\n          \"phrase\",\n          \"reference\",\n          \"confidence\"\n        ]\n      }\n    },\n    \"delivery\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"delivery wish as written, e.g. Thursday\"\n    },\n    \"notes\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ]\n    }\n  },\n  \"required\": [\n    \"lines\"\n  ]\n}",
+        "options": {
+          "systemPromptTemplate": "You read order emails sent to a wholesaler. Split the email into order lines. Do not guess products, sizes or quantities that are not in the text: leave them null and lower the confidence. 'Same as last time' / 'the usual' is one line with reference=same_as_last_time. 'The ones we got in March' is reference=earlier_order with reference_month. Today is {{ $now.toFormat('cccc, d LLLL yyyy') }}."
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "id": "97088c1b-adfc-545e-8fba-cb8a8b9818cc",
+      "name": "Claude model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.3,
+      "position": [
+        440,
+        370
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "list",
+          "value": "claude-sonnet-4-5-20250929",
+          "cachedResultName": "Claude Sonnet 4.5"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "credentials": {
+        "anthropicApi": {
+          "id": "YOUR_ANTHROPICAPI_CREDENTIAL_ID",
+          "name": "Anthropic API"
+        }
+      }
+    },
+    {
+      "id": "bdd85734-7e07-5eed-a94d-ba6120c2d879",
+      "name": "Customer by sender",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        720,
+        200
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Order desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Customers",
+          "cachedResultName": "Customers"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "email",
+              "lookupValue": "={{ $('Clean email text').first().json.fromEmail }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "0adbf20c-7ba9-5153-87b7-08b81243fd02",
+      "name": "Customer order history",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        940,
+        200
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Order desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Order history",
+          "cachedResultName": "Order history"
+        },
+        "options": {},
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "customer_id",
+              "lookupValue": "={{ $('Customer by sender').first().json.customer_id }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "715f4472-a441-59e5-ac4d-9f4ce6a4f28b",
+      "name": "Catalog",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1160,
+        200
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Order desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Catalog",
+          "cachedResultName": "Catalog"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "ef508575-e9db-5c3a-806c-5efafe97e05d",
+      "name": "Match lines to catalog",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1380,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Turn extracted lines into estimate lines. Anything unsure is marked CHECK and never goes out without a person.\nconst MIN_SCORE = 0.6;          // catalog match below this -> CHECK\nconst MIN_CONF = 0.7;           // model confidence below this -> CHECK\nconst mail = $('Clean email text').first().json;\nconst ex = $('Extract order lines').first().json.output || {};\nconst customer = ($('Customer by sender').all()[0] || {}).json || {};\nconst history = $('Customer order history').all().map(i => i.json);\nconst catalog = $('Catalog').all().map(i => i.json);\n\nconst norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9.]+/g, ' ').trim();\nconst words = s => norm(s).split(' ').filter(Boolean);   // single letters kept: sizes S, M, L\nconst score = (q, item) => {\n  const a = words(q), b = new Set(words(item.name + ' ' + (item.aliases || '')));\n  if (!a.length) return 0;\n  return a.filter(w => b.has(w)).length / a.length;\n};\nconst bySku = Object.fromEntries(catalog.map(c => [c.sku, c]));\nconst out = [];\nconst add = (src, item, qty, status, note) => out.push({\n  phrase: src.phrase, sku: item ? item.sku : null, qbItemId: item ? String(item.qb_item_id) : null,\n  name: item ? item.name : (src.product || src.phrase), qty: qty ?? null, unit: src.unit || (item && item.unit) || '',\n  price: item ? Number(item.price) : null, status, note: note || '' });\n\nconst orders = [...new Set(history.map(h => h.order_no))];\nconst lastNo = orders.sort().slice(-1)[0];\n\nfor (const l of ex.lines || []) {\n  if (l.reference === 'same_as_last_time') {\n    const last = history.filter(h => h.order_no === lastNo);\n    if (!last.length) { add(l, null, null, 'check', 'no previous order found'); continue; }\n    for (const h of last) add({ ...l, unit: h.unit }, bySku[h.sku], Number(h.qty), 'ok', 'from order ' + lastNo);\n    continue;\n  }\n  const query = [l.product, l.size].filter(Boolean).join(' ');\n  if (l.reference === 'earlier_order') {\n    const month = norm(l.reference_month).slice(0, 3);\n    const inMonth = history.filter(h => norm(h.month).startsWith(month));\n    const hits = [...new Set(inMonth.filter(h => score(query, bySku[h.sku] || { name: h.name }) >= MIN_SCORE).map(h => h.sku))];\n    if (hits.length === 1) {\n      const h = inMonth.find(x => x.sku === hits[0]);\n      add(l, bySku[hits[0]], l.qty ?? Number(h.qty), 'ok', 'same as ' + l.reference_month + ' order');\n    } else {\n      add(l, null, l.qty ?? null, 'check', hits.length ? hits.length + ' matches: ' + hits.join(', ') : 'nothing in ' + l.reference_month + ' orders');\n    }\n    continue;\n  }\n  const ranked = catalog.map(c => ({ c, s: score(query, c) })).sort((a, b) => b.s - a.s);\n  const top = ranked[0], second = ranked[1];\n  const tie = top && second && second.s === top.s;\n  if (!top || top.s < MIN_SCORE || tie || (l.confidence ?? 0) < MIN_CONF || l.qty == null) {\n    add(l, null, l.qty, 'check', tie ? 'several catalog matches' : 'not sure / not in catalog');\n  } else add(l, top.c, l.qty, 'ok', 'catalog');\n}\n\nconst checks = out.filter(x => x.status === 'check').length;\nconst total = out.filter(x => x.status === 'ok').reduce((s, x) => s + x.qty * x.price, 0);\nreturn [{ json: { ...mail, customer, delivery: ex.delivery || null, notes: ex.notes || null,\n  lines: out, checks, total: Math.round(total * 100) / 100, customerFound: Boolean(customer.qb_customer_id) } }];"
+      }
+    },
+    {
+      "id": "e381e496-ab11-52c5-8e0a-f468ea84c308",
+      "name": "Known customer?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1600,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c58e050e-19ff-5d97-aacd-6a0e4033c268",
+              "leftValue": "={{ $json.customerFound }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c08bcd12-4092-555e-b30a-a1eb85b9f257",
+      "name": "Build estimate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        720
+      ],
+      "parameters": {
+        "jsCode": "// QuickBooks estimate = the draft. Unsure lines go in as description-only \"CHECK:\" lines, without price.\nconst o = $input.first().json;\nconst Line = o.lines.map((l, i) => l.status === 'ok'\n  ? { LineNum: i + 1, DetailType: 'SalesItemLineDetail', Amount: Math.round(l.qty * l.price * 100) / 100,\n      Description: l.name, SalesItemLineDetail: { ItemRef: { value: l.qbItemId }, Qty: l.qty, UnitPrice: l.price } }\n  : { LineNum: i + 1, DetailType: 'DescriptionOnly', Description: `CHECK: \"${l.phrase}\" - ${l.note}` });\nconst wish = o.delivery ? `Delivery wish: ${o.delivery}. ` : '';\nreturn [{ json: { ...o, estimate: {\n  CustomerRef: { value: String(o.customer.qb_customer_id) },\n  BillEmail: { Address: o.fromEmail },\n  Line,\n  PrivateNote: `Draft from email \"${o.subject}\" (${o.messageId}). ${o.checks} line(s) to check.`,\n  CustomerMemo: { value: wish + 'Thank you for your order.' },\n} } }];"
+      }
+    },
+    {
+      "id": "27aa4a07-0348-5305-895c-c978b205ee0c",
+      "name": "Create estimate (draft)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        720
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://quickbooks.api.intuit.com/v3/company/{{ $vars.QB_REALM_ID || 'EXAMPLE_REALM_ID' }}/estimate?minorversion=75",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "quickBooksOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.estimate) }}",
+        "options": {}
+      },
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "id": "YOUR_QUICKBOOKSOAUTH2API_CREDENTIAL_ID",
+          "name": "QuickBooks Online"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "9ee5ba47-df15-5d89-a141-3fffe20d9dfa",
+      "name": "Summary for manager",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        720
+      ],
+      "parameters": {
+        "jsCode": "// Slack summary for the manager: what was understood, what needs a look.\nconst o = $('Build estimate').first().json;\nconst est = $input.first().json.Estimate || {};\nconst fmt = n => n == null ? '?' : n;\nconst rows = o.lines.map(l => l.status === 'ok'\n  ? `• ${fmt(l.qty)} ${l.unit} ${l.name}  _(${l.note})_`\n  : `:warning: *check:* \"${l.phrase}\" - ${l.note}`).join('\\n');\nconst head = `*New order email* from ${o.customer.name || o.fromEmail}\\n> ${o.text.slice(0, 280)}`;\nconst foot = o.checks\n  ? `\\n*${o.checks} line(s) need a person.* Fix them in QuickBooks (estimate ${est.DocNumber || est.Id}), then press Approve - the invoice will not go out while a CHECK line is left.`\n  : `\\nAll lines matched. Total ${o.total}. Approve to send the invoice.`;\nreturn [{ json: { estimateId: String(est.Id), docNumber: est.DocNumber, slackText: `${head}\\n\\n${rows}\\n${foot}` } }];"
+      }
+    },
+    {
+      "id": "49dda90d-f0af-512a-ab14-e25d2e80dfbc",
+      "name": "Ask manager: Approve / Fix",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        660,
+        720
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendAndWait",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#orders",
+          "cachedResultName": "#orders"
+        },
+        "message": "={{ $json.slackText }}",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double",
+            "approveLabel": "Approve",
+            "disapproveLabel": "Fix"
+          }
+        },
+        "options": {
+          "limitWaitTime": {
+            "values": {
+              "limitType": "afterTimeInterval",
+              "resumeAmount": 8,
+              "resumeUnit": "hours"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - sales team"
+        }
+      }
+    },
+    {
+      "id": "96b369a3-6fcf-577a-8390-0c776eed15db",
+      "name": "Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d92e2b82-07e4-532d-9ab5-436a3230c39f",
+              "leftValue": "={{ $json.data.approved }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "3c3e6edd-c998-56f9-abdd-2ce532705997",
+      "name": "Re-read estimate",
+      "type": "n8n-nodes-base.quickbooks",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        640
+      ],
+      "parameters": {
+        "resource": "estimate",
+        "operation": "get",
+        "estimateId": "={{ $('Summary for manager').first().json.estimateId }}"
+      },
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "id": "YOUR_QUICKBOOKSOAUTH2API_CREDENTIAL_ID",
+          "name": "QuickBooks Online"
+        }
+      }
+    },
+    {
+      "id": "83a085fc-cfb1-59f0-91b5-4928db00db8e",
+      "name": "CHECK lines left?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        640
+      ],
+      "parameters": {
+        "jsCode": "// Re-read the estimate after Approve: the manager may have fixed lines in QuickBooks.\nconst e = $input.first().json;\nconst lines = e.Line || [];\nconst left = lines.filter(l => String(l.Description || '').startsWith('CHECK:'));\nconst sales = lines.filter(l => l.DetailType === 'SalesItemLineDetail');\nreturn [{ json: { estimateId: String(e.Id), checksLeft: left.length, left: left.map(l => l.Description),\n  invoice: { CustomerRef: e.CustomerRef, BillEmail: e.BillEmail, CustomerMemo: e.CustomerMemo,\n    Line: sales.map(l => ({ DetailType: l.DetailType, Amount: l.Amount, Description: l.Description, SalesItemLineDetail: l.SalesItemLineDetail })),\n    LinkedTxn: [{ TxnId: String(e.Id), TxnType: 'Estimate' }] } } }];"
+      }
+    },
+    {
+      "id": "92ae0bb8-bb65-5362-a589-5be1677df51a",
+      "name": "All lines clear?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1540,
+        640
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3743e8b2-9f93-5b5e-821b-3ca9720dcb36",
+              "leftValue": "={{ $json.checksLeft }}",
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              },
+              "rightValue": 0
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "694e0fdd-c9a0-5930-91f0-3d8206640de7",
+      "name": "Create invoice",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        1180
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://quickbooks.api.intuit.com/v3/company/{{ $vars.QB_REALM_ID || 'EXAMPLE_REALM_ID' }}/invoice?minorversion=75",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "quickBooksOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.invoice) }}",
+        "options": {}
+      },
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "id": "YOUR_QUICKBOOKSOAUTH2API_CREDENTIAL_ID",
+          "name": "QuickBooks Online"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3
+    },
+    {
+      "id": "6741bdcf-936f-5795-ac6a-d7083f50d530",
+      "name": "Send invoice",
+      "type": "n8n-nodes-base.quickbooks",
+      "typeVersion": 1,
+      "position": [
+        880,
+        1180
+      ],
+      "parameters": {
+        "resource": "invoice",
+        "operation": "send",
+        "invoiceId": "={{ $json.Invoice.Id }}",
+        "email": "={{ $('Clean email text').first().json.fromEmail }}"
+      },
+      "credentials": {
+        "quickBooksOAuth2Api": {
+          "id": "YOUR_QUICKBOOKSOAUTH2API_CREDENTIAL_ID",
+          "name": "QuickBooks Online"
+        }
+      }
+    },
+    {
+      "id": "b8b51106-ad8e-51a9-91d7-099d76c3dde7",
+      "name": "Lines for history",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        1180
+      ],
+      "parameters": {
+        "jsCode": "const inv = $('Create invoice').first().json.Invoice || {};\nconst o = $('Build estimate').first().json;\nreturn o.lines.filter(l => l.status === 'ok').map(l => ({ json: {\n  order_no: inv.DocNumber, date: $now.toISODate(), month: $now.toFormat('LLLL'), customer_id: o.customer.customer_id,\n  sku: l.sku, name: l.name, qty: l.qty, unit: l.unit } }));"
+      }
+    },
+    {
+      "id": "4c10c38b-64a0-5c5e-baeb-fdef57dcd309",
+      "name": "Log order",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1320,
+        1180
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "EXAMPLE_SHEET_ID",
+          "cachedResultName": "Order desk (example)"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Order history",
+          "cachedResultName": "Order history"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLESHEETSOAUTH2API_CREDENTIAL_ID",
+          "name": "Google Sheets"
+        }
+      }
+    },
+    {
+      "id": "5d49be82-6e74-506f-b4bc-d82203bcd68d",
+      "name": "Post: invoice sent",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1540,
+        1180
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#orders",
+          "cachedResultName": "#orders"
+        },
+        "text": "=:white_check_mark: Invoice {{ $('Create invoice').first().json.Invoice.DocNumber }} sent to {{ $('Clean email text').first().json.fromEmail }}",
+        "otherOptions": {}
+      },
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "YOUR_SLACKOAUTH2API_CREDENTIAL_ID",
+          "name": "Slack - sales team"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "a28dce55-5b32-554c-84ef-b22665f7ec4f",
+      "name": "Task: lines still to fix",
+      "type": "n8n-nodes-base.asana",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        740
+      ],
+      "parameters": {
+        "resource": "task",
+        "operation": "create",
+        "workspace": "EXAMPLE_WORKSPACE_ID",
+        "name": "=Fix order lines before sending - estimate {{ $json.estimateId }}",
+        "otherProperties": {
+          "notes": "={{ $json.left.join('\\n') }}",
+          "projects": [
+            "EXAMPLE_PROJECT_ID"
+          ]
+        }
+      },
+      "credentials": {
+        "asanaApi": {
+          "id": "YOUR_ASANAAPI_CREDENTIAL_ID",
+          "name": "Asana"
+        }
+      }
+    },
+    {
+      "id": "8bb1d2af-1477-529e-b522-1c26e7ce2a26",
+      "name": "Task: fix requested",
+      "type": "n8n-nodes-base.asana",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        840
+      ],
+      "parameters": {
+        "resource": "task",
+        "operation": "create",
+        "workspace": "EXAMPLE_WORKSPACE_ID",
+        "name": "=Fix order draft - estimate {{ $('Summary for manager').first().json.docNumber }}",
+        "otherProperties": {
+          "notes": "={{ $('Summary for manager').first().json.slackText }}",
+          "projects": [
+            "EXAMPLE_PROJECT_ID"
+          ]
+        }
+      },
+      "credentials": {
+        "asanaApi": {
+          "id": "YOUR_ASANAAPI_CREDENTIAL_ID",
+          "name": "Asana"
+        }
+      }
+    },
+    {
+      "id": "72595be6-efef-5655-b447-c243db3c203c",
+      "name": "Task: unknown sender",
+      "type": "n8n-nodes-base.asana",
+      "typeVersion": 1,
+      "position": [
+        1820,
+        300
+      ],
+      "parameters": {
+        "resource": "task",
+        "operation": "create",
+        "workspace": "EXAMPLE_WORKSPACE_ID",
+        "name": "=Order email from unknown sender {{ $json.fromEmail }}",
+        "otherProperties": {
+          "notes": "={{ $json.text }}",
+          "projects": [
+            "EXAMPLE_PROJECT_ID"
+          ]
+        }
+      },
+      "credentials": {
+        "asanaApi": {
+          "id": "YOUR_ASANAAPI_CREDENTIAL_ID",
+          "name": "Asana"
+        }
+      }
+    },
+    {
+      "id": "4d1f8d59-1d72-542c-abc4-57a61c65a1f2",
+      "name": "1 - Read the email",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        30
+      ],
+      "parameters": {
+        "content": "## 1 - Read the email\nGmail on the orders@ inbox. Quoted replies and signatures removed. Claude (Information Extractor, temperature 0) splits free text into lines: product, size, qty, unit, 'same as last time', 'the ones from March', confidence.",
+        "width": 680,
+        "height": 140
+      }
+    },
+    {
+      "id": "ca08b3e3-760e-5c4b-884d-f74fe7f9d9ab",
+      "name": "2 - Match to catalog and history",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        680,
+        30
+      ],
+      "parameters": {
+        "content": "## 2 - Match to catalog and history\nCustomer by sender email, their order history and the catalog from Google Sheets. 'Same as last time' pulls the last order. Low confidence, no catalog match or two matches -> line marked CHECK.",
+        "width": 1300,
+        "height": 140
+      }
+    },
+    {
+      "id": "1f0cf20e-8762-53b1-8c17-27f47e74f4d0",
+      "name": "3 - Draft in QuickBooks, a person approves",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        510
+      ],
+      "parameters": {
+        "content": "## 3 - Draft in QuickBooks, a person approves\nEstimate created as the draft (QuickBooks API via the node's OAuth credential, so line count can vary). CHECK lines go in without price. Slack message with Approve / Fix waits up to 8 h.",
+        "width": 1880,
+        "height": 140
+      }
+    },
+    {
+      "id": "ff60030d-fc31-57b5-a933-0a27968a5e34",
+      "name": "4 - Send only when clear",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        620,
+        1000
+      ],
+      "parameters": {
+        "content": "## 4 - Send only when clear\nAfter Approve the estimate is read again. Any CHECK line left -> no invoice, a task for a person. Otherwise invoice from the estimate, QuickBooks emails it, order logged, team told. Fix -> task.",
+        "width": 1140,
+        "height": 140
+      }
+    }
+  ],
+  "connections": {
+    "New order email": {
+      "main": [
+        [
+          {
+            "node": "Clean email text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean email text": {
+      "main": [
+        [
+          {
+            "node": "Extract order lines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract order lines": {
+      "main": [
+        [
+          {
+            "node": "Customer by sender",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer by sender": {
+      "main": [
+        [
+          {
+            "node": "Customer order history",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer order history": {
+      "main": [
+        [
+          {
+            "node": "Catalog",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Catalog": {
+      "main": [
+        [
+          {
+            "node": "Match lines to catalog",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match lines to catalog": {
+      "main": [
+        [
+          {
+            "node": "Known customer?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build estimate": {
+      "main": [
+        [
+          {
+            "node": "Create estimate (draft)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create estimate (draft)": {
+      "main": [
+        [
+          {
+            "node": "Summary for manager",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summary for manager": {
+      "main": [
+        [
+          {
+            "node": "Ask manager: Approve / Fix",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask manager: Approve / Fix": {
+      "main": [
+        [
+          {
+            "node": "Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Re-read estimate": {
+      "main": [
+        [
+          {
+            "node": "CHECK lines left?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CHECK lines left?": {
+      "main": [
+        [
+          {
+            "node": "All lines clear?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create invoice": {
+      "main": [
+        [
+          {
+            "node": "Send invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send invoice": {
+      "main": [
+        [
+          {
+            "node": "Lines for history",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lines for history": {
+      "main": [
+        [
+          {
+            "node": "Log order",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log order": {
+      "main": [
+        [
+          {
+            "node": "Post: invoice sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Known customer?": {
+      "main": [
+        [
+          {
+            "node": "Build estimate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Task: unknown sender",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved?": {
+      "main": [
+        [
+          {
+            "node": "Re-read estimate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Task: fix requested",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "All lines clear?": {
+      "main": [
+        [
+          {
+            "node": "Create invoice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Task: lines still to fix",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Extract order lines",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/New_York"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [],
+  "active": false
+}
